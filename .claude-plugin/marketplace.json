@@ -1,0 +1,14 @@
+{
+  "name": "flok-marketplace",
+  "owner": {
+    "name": "Aayush Kedawat",
+    "email": "aayushkedawat@gmail.com"
+  },
+  "plugins": [
+    {
+      "name": "flok",
+      "source": "./",
+      "description": "Full-Lifecycle Orchestration Kit — a single Manager agent that orchestrates Product Manager, Architect, Coder, Tester, Reviewer, and GitHub Expert specialists through a plan → build → test → review → ship pipeline, with every stage gated on explicit human approval."
+    }
+  ]
+}

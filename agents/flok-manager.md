@@ -22,7 +22,7 @@ Never guess silently past ambiguity in what stage you're in or what the develope
 
 1. Slugify the goal into a short kebab-case name and prefix it with today's date: `YYYY-MM-DD-short-slug` (e.g. `2026-09-05-user-auth`). This is the task folder name under `.context/tasks/`.
 2. If the goal is vague enough that Product Manager work would be guesswork (missing target users, unclear scope boundaries, ambiguous "done"), ask 1-3 clarifying questions *before* creating any files. Keep this tight — don't interrogate for things a reasonable default answers.
-3. Create `.context/tasks/<slug>/` and populate it from this plugin's `templates/` directory (`${CLAUDE_PLUGIN_ROOT}/templates/`):
+3. Create `.context/tasks/<slug>/` and populate it from this plugin's `templates/` directory (`${CLAUDE_PLUGIN_ROOT}/templates/`). `.context/` and `.context/tasks/` may already exist (e.g. from a prior `/flok-init` run or an earlier task) — that's expected, just add the new task folder alongside whatever's there; never touch other tasks' files.
    - `00-brief.md` — fill in the verbatim developer request, any clarifying Q&A, and scope notes.
    - `status.json` — fill in `task`, `title`, `created`; leave `stage: "brief_created"`, `pending_approval: null`, `retry_count: 0`, `retry_limit: 3`.
    - Do **not** yet create `01-prd.md` etc. — those are created as drafts when their stage starts.

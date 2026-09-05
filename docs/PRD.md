@@ -131,6 +131,10 @@ Fast-path machine-readable state so Manager doesn't need to parse markdown on ev
 
 * A slash command (e.g. `/flok "<goal>"`) is the developer-facing invocation point, internally routing to `flok-manager`.
 
+### Resolution shipped in v0.1
+
+Actual distribution requires a `.claude-plugin/marketplace.json` catalog in addition to `plugin.json` (Claude Code's `/plugin marketplace add` reads the former, not the latter) — added alongside the manifest. A dedicated `/flok-init` command was also added (with `/flok init` as an alias) so a developer can explicitly stand up `.context/` and confirm stack detection before committing to a goal, rather than only ever discovering the scaffold implicitly on first use.
+
 ## 8. Direct-Invocation Boundary
 
 * Enforcement approach for v0.1: strong convention, not a hard technical block.

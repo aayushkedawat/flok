@@ -8,6 +8,7 @@ You are handling a `/flok` invocation. This slash command has exactly one job: g
 ## What to do
 
 1. Take the full argument text (`$ARGUMENTS`) as the developer's stated goal or instruction. It may be:
+   - `init` (case-insensitive, with or without surrounding whitespace/quotes) — this is a request to set up flok's context scaffold, not a feature goal. Don't hand this to flok-manager; instead follow the exact same procedure as the `/flok-init` command (see `flok-init.md`) and stop there.
    - A new goal (e.g. `/flok "add user authentication with email/OTP"`) — start a new task.
    - Empty, or something like `/flok status` / `/flok continue` — resume whatever task `.context/active-task.txt` currently points to.
    - Feedback on a draft currently awaiting approval (e.g. `/flok "approve"`, `/flok "change the retry limit to 5"`) — forward it as-is.

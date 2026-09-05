@@ -10,17 +10,25 @@ See [`docs/PRD.md`](docs/PRD.md) for the full product requirements this plugin i
 
 flok is a standard Claude Code plugin. Add it from a marketplace or a local/git checkout, then enable it in your project, following Claude Code's plugin install flow. Once enabled, it contributes:
 
-- A `/flok` slash command.
+- `/flok` and `/flok-init` slash commands.
 - Seven agent definitions (`flok-manager` and the six specialists it drives).
 - `templates/` (context-file skeletons) and `profiles/` (stack cheat sheets) that the agents read from at runtime via `${CLAUDE_PLUGIN_ROOT}`.
 
 ## Use
 
+Optionally, initialize flok explicitly first:
+
+```
+/flok-init
+```
+
+This creates `.context/` (and `.context/README.md` explaining what it's for) and reports the stack it detected — safe to run anytime, never touches an existing task. It's optional: `/flok` bootstraps the same scaffold itself the first time you give it a goal, so `/flok-init` is really just a way to check readiness up front. `/flok init` works too — it's an alias for the same thing.
+
 ```
 /flok "add user authentication with email/OTP"
 ```
 
-That's the only command you need. Everything else — clarifying questions, the PRD draft, the architecture draft, implementation, tests, review, and the PR — happens through the Manager, which will stop and ask for your explicit approval before advancing past any stage.
+That's the only command you need day-to-day. Everything else — clarifying questions, the PRD draft, the architecture draft, implementation, tests, review, and the PR — happens through the Manager, which will stop and ask for your explicit approval before advancing past any stage.
 
 To check on or resume an in-progress task in a later session, just run `/flok` again (with no goal, or with `continue`/`status`) — the Manager reads `.context/active-task.txt` and `status.json` to pick up exactly where it left off.
 
@@ -69,9 +77,11 @@ The Coder detects your project's stack from marker files and loads a matching ch
 ## Repository layout
 
 ```
-.claude-plugin/plugin.json   # plugin manifest
-commands/flok.md              # the /flok slash command
-agents/                        # the 7 agent definitions
+.claude-plugin/plugin.json      # plugin manifest
+.claude-plugin/marketplace.json # marketplace catalog (lets /plugin marketplace add work)
+commands/flok.md                 # the /flok slash command
+commands/flok-init.md            # the /flok-init slash command
+agents/                           # the 7 agent definitions
 templates/                     # context-file skeletons the Manager copies per task
 profiles/                      # stack-specific cheat sheets the Coder loads
 docs/PRD.md                    # full product requirements

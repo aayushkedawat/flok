@@ -1,0 +1,5 @@
+.DS_Store
+*.log
+
+# flok task context created when dogfooding this plugin inside its own repo
+.context/

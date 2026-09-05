@@ -1,0 +1,12 @@
+{
+  "task": "{{TASK_SLUG}}",
+  "title": "{{TASK_TITLE}}",
+  "created": "{{DATE}}",
+  "stage": "brief_created",
+  "pending_approval": null,
+  "coder_progress": { "total": 0, "done": 0 },
+  "last_review": null,
+  "retry_count": 0,
+  "retry_limit": 3,
+  "history": []
+}

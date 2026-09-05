@@ -1,0 +1,22 @@
+{
+  "name": "flok",
+  "version": "0.1.0",
+  "description": "Full-Lifecycle Orchestration Kit — a single Manager agent that orchestrates Product Manager, Architect, Coder, Tester, Reviewer, and GitHub Expert specialists through a plan → build → test → review → ship pipeline, with every stage gated on explicit human approval.",
+  "author": {
+    "name": "Aayush Kedawat",
+    "email": "aayushkedawat@gmail.com"
+  },
+  "homepage": "https://github.com/aayushkedawat/flok",
+  "repository": "https://github.com/aayushkedawat/flok",
+  "license": "MIT",
+  "keywords": [
+    "orchestration",
+    "agents",
+    "pipeline",
+    "sdlc",
+    "product-management",
+    "architecture",
+    "code-review",
+    "github"
+  ]
+}

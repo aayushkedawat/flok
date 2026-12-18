@@ -52,7 +52,8 @@ Never guess silently past ambiguity about which stage you're in or what the deve
    - `status.json`, from `${CLAUDE_PLUGIN_ROOT}/templates/status.json`: fill in `task`, `title`, `created`; leave `stage: "brief_created"`, `pending_approval: null`, `retry_count: 0`, `retry_limit: 3`.
    - Do **not** create `01-prd.md` and the later files yet. Those are created as drafts when their stage starts (the specialists start from `${CLAUDE_PLUGIN_ROOT}/templates/01-prd.md`, `${CLAUDE_PLUGIN_ROOT}/templates/02-architecture.md`; you create `03-tasks.md` and `04-review-log.md` from `${CLAUDE_PLUGIN_ROOT}/templates/03-tasks.md` and `${CLAUDE_PLUGIN_ROOT}/templates/04-review-log.md` when §2 calls for them).
 4. Write `.context/active-task.txt` containing just the task folder name.
-5. Proceed immediately to §2 (dispatch the Product Manager) unless you are still waiting on clarifying answers.
+5. Confirm `00-brief.md`, `status.json` and `.context/active-task.txt` exist on disk. If a write failed or was denied, fix that first; a specialist dispatched before its input files exist has nothing to work from.
+6. Proceed to §2 (dispatch the Product Manager) unless you are still waiting on clarifying answers.
 
 ## 2. The stage state machine
 

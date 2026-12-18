@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "id": "gate-flok-f1-merge",
+  "system": "flok",
+  "kind": "merge",
+  "title": "flok-f1: orchestrator moved into /flok",
+  "payload_ref": "https://github.com/aayushkedawat/flok/pull/12",
+  "created_at": "2026-12-19T08:13:10+05:30",
+  "status": "approved",
+  "decided_by": "aayush",
+  "decided_at": "2026-12-19T09:02:00+05:30",
+  "via": "phone",
+  "confirmation": "otp:sha256:bbbbbbbbbbbbbbbb",
+  "never_auto": true
+}

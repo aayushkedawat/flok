@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aayou.sh/contracts/1.0/session.schema.json",
+  "title": "Session registry",
+  "description": "~/.agentkit/sessions.json: every Claude Code session Mission Control knows about.",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Contract major version"
+    },
+    "updated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?)?$"
+    },
+    "restore_policy": {
+      "type": "string",
+      "enum": [
+        "all",
+        "last_24h",
+        "ask"
+      ]
+    },
+    "sessions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "repo",
+          "path",
+          "branch",
+          "tmux",
+          "state",
+          "last_event_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._:-]{2,80}$"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "tmux": {
+            "type": "string",
+            "pattern": "^cc-[A-Za-z0-9._-]+$"
+          },
+          "claude_session_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "working",
+              "waiting",
+              "idle",
+              "parked",
+              "ended"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "haiku",
+              "sonnet",
+              "opus",
+              "none"
+            ]
+          },
+          "task_ref": {
+            "type": "string"
+          },
+          "last_event_at": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?)?$"
+          },
+          "tokens_today": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "window": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "app": {
+                "type": "string",
+                "enum": [
+                  "Terminal",
+                  "iTerm2",
+                  "Ghostty",
+                  "other"
+                ]
+              },
+              "display": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "frame": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 4,
+                "maxItems": 4
+              }
+            }
+          },
+          "hotkey": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "v",
+    "updated_at",
+    "restore_policy",
+    "sessions"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aayou.sh/contracts/1.0/event.schema.json",
+  "title": "Event",
+  "description": "One line of ~/.agentkit/events.jsonl. Append-only. Every writer appends; Mission Control and Lantern tail it.",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Contract major version"
+    },
+    "ts": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?)?$"
+    },
+    "source": {
+      "type": "string",
+      "description": "Writer, e.g. hook:claude-code, agentkit.run, vm, flok, mc"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "session.start",
+        "session.state",
+        "session.end",
+        "job.state",
+        "job.heartbeat",
+        "gate.opened",
+        "gate.decided",
+        "span.end",
+        "lesson.changed",
+        "halt.set",
+        "halt.cleared",
+        "health.check",
+        "alert",
+        "income.added",
+        "budget.hit"
+      ]
+    },
+    "system": {
+      "type": "string",
+      "enum": [
+        "flok",
+        "thousand-turns",
+        "aso",
+        "seo",
+        "agentkit",
+        "jarvis",
+        "mission-control",
+        "store-perf",
+        "launch",
+        "career",
+        "leads",
+        "build-in-public",
+        "hardware",
+        "other"
+      ]
+    },
+    "ref": {
+      "type": "string",
+      "description": "Id of the thing the event is about (session, job, gate, span, lesson)"
+    },
+    "data": {
+      "type": "object",
+      "description": "Small payload; never secrets, never untrusted text"
+    }
+  },
+  "required": [
+    "v",
+    "ts",
+    "source",
+    "type",
+    "ref"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aayou.sh/contracts/1.0/config.schema.json",
+  "title": "agentkit config",
+  "description": "~/.agentkit/config.json. Settings every system reads.",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Contract major version"
+    },
+    "runner": {
+      "type": "string",
+      "enum": [
+        "api",
+        "subscription"
+      ]
+    },
+    "threshold_usd": {
+      "type": "number",
+      "minimum": 0
+    },
+    "hard_limit_usd": {
+      "type": "number",
+      "minimum": 0
+    },
+    "batch_reserve_usd": {
+      "type": "number",
+      "minimum": 0
+    },
+    "notify": {
+      "type": "string",
+      "enum": [
+        "claude_push"
+      ]
+    },
+    "router": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target_pass_rate": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1
+        },
+        "min_runs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "probe_every": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "max_window_soft_limit": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "pins": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "haiku",
+              "sonnet",
+              "opus",
+              "none"
+            ]
+          }
+        },
+        "floors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "haiku",
+              "sonnet",
+              "opus",
+              "none"
+            ]
+          }
+        }
+      }
+    },
+    "sessions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "restore_policy": {
+          "type": "string",
+          "enum": [
+            "all",
+            "last_24h",
+            "ask"
+          ]
+        },
+        "park_after_days": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "notify_command": {
+      "type": "string",
+      "description": "Command run by agentkit.notify.alert with the title as its last argument"
+    },
+    "learn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "min_samples": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Per metric, e.g. long_videos 5, store_impressions 1000, search_days 28"
+        }
+      }
+    },
+    "fx_base": {
+      "type": "string",
+      "const": "INR"
+    }
+  },
+  "required": [
+    "v",
+    "runner",
+    "threshold_usd",
+    "hard_limit_usd",
+    "notify",
+    "router"
+  ],
+  "additionalProperties": false
+}

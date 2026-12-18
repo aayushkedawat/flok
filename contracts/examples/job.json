@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "id": "job-20261219-0007",
+  "system": "thousand-turns",
+  "kind": "vm.factory",
+  "state": "running",
+  "steps": [
+    {
+      "name": "script",
+      "state": "done",
+      "input_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "attempts": 1
+    },
+    {
+      "name": "render",
+      "state": "running",
+      "attempts": 2
+    }
+  ],
+  "created_at": "2026-12-19T01:10:00+05:30",
+  "updated_at": "2026-12-19T01:16:00+05:30",
+  "heartbeat_at": "2026-12-19T01:16:00+05:30",
+  "timeout_s": 3600,
+  "attempts": 1,
+  "trace_id": "tr-7f3a1c",
+  "runner": "max"
+}

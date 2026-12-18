@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aayou.sh/contracts/1.0/mc.schema.json",
+  "title": "Mission Control sources",
+  "description": "~/.agentkit/mc.json: which repos and channel folders Mission Control watches.",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Contract major version"
+    },
+    "repos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "path"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          },
+          "path": {
+            "type": "string"
+          },
+          "system": {
+            "type": "string",
+            "enum": [
+              "flok",
+              "thousand-turns",
+              "aso",
+              "seo",
+              "agentkit",
+              "jarvis",
+              "mission-control",
+              "store-perf",
+              "launch",
+              "career",
+              "leads",
+              "build-in-public",
+              "hardware",
+              "other"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "flok",
+              "vm",
+              "growth",
+              "agentkit",
+              "pack",
+              "app",
+              "site",
+              "other"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "v",
+    "repos"
+  ],
+  "additionalProperties": false
+}

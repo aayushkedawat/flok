@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "updated_at": "2026-12-19T08:12:04+05:30",
+  "restore_policy": "last_24h",
+  "sessions": [
+    {
+      "id": "s-flok-1",
+      "repo": "flok",
+      "path": "/Users/aayush/code/flok",
+      "branch": "flok-f2",
+      "tmux": "cc-flok-flok-f2",
+      "claude_session_id": "0d4c-example",
+      "state": "waiting",
+      "model": "sonnet",
+      "last_event_at": "2026-12-19T08:12:04+05:30",
+      "tokens_today": 41000,
+      "window": {
+        "app": "Terminal",
+        "display": 0,
+        "frame": [
+          0,
+          25,
+          960,
+          1050
+        ]
+      },
+      "hotkey": 1
+    }
+  ]
+}

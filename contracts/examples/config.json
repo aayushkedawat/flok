@@ -1,0 +1,34 @@
+{
+  "v": 1,
+  "runner": "api",
+  "threshold_usd": 80,
+  "hard_limit_usd": 100,
+  "batch_reserve_usd": 20,
+  "notify": "claude_push",
+  "router": {
+    "target_pass_rate": 0.9,
+    "min_runs": 10,
+    "probe_every": 10,
+    "max_window_soft_limit": 0.8,
+    "pins": {
+      "thumbnail_variants": "sonnet"
+    },
+    "floors": {
+      "review.security": "sonnet",
+      "architecture": "opus",
+      "publish_copy": "opus"
+    }
+  },
+  "sessions": {
+    "restore_policy": "last_24h",
+    "park_after_days": 7
+  },
+  "learn": {
+    "min_samples": {
+      "long_videos": 5,
+      "store_impressions": 1000,
+      "search_days": 28
+    }
+  },
+  "fx_base": "INR"
+}

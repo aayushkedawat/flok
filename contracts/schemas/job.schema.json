@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aayou.sh/contracts/1.0/job.schema.json",
+  "title": "Job",
+  "description": "~/.agentkit/jobs/<id>.json. The state file is the truth; a crash loses nothing.",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Contract major version"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._:-]{2,80}$"
+    },
+    "system": {
+      "type": "string",
+      "enum": [
+        "flok",
+        "thousand-turns",
+        "aso",
+        "seo",
+        "agentkit",
+        "jarvis",
+        "mission-control",
+        "store-perf",
+        "launch",
+        "career",
+        "leads",
+        "build-in-public",
+        "hardware",
+        "other"
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "description": "e.g. flok.task, vm.factory, aso.audit, stats.pull"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "stalled",
+        "needs_you",
+        "dead_letter",
+        "cancelled"
+      ]
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "state"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "done",
+              "failed",
+              "skipped"
+            ]
+          },
+          "input_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "output_ref": {
+            "type": "string"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?)?$"
+    },
+    "updated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?)?$"
+    },
+    "heartbeat_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?)?$"
+    },
+    "timeout_s": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "attempts": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "type": "string",
+          "enum": [
+            "network",
+            "rate_limit",
+            "timeout",
+            "bad_output",
+            "test_failure",
+            "budget",
+            "halt",
+            "unknown"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      }
+    },
+    "trace_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._:-]{2,80}$"
+    },
+    "runner": {
+      "type": "string",
+      "enum": [
+        "api",
+        "max",
+        "local"
+      ]
+    },
+    "gate_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._:-]{2,80}$"
+      }
+    }
+  },
+  "required": [
+    "v",
+    "id",
+    "system",
+    "kind",
+    "state",
+    "created_at",
+    "updated_at"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aayou.sh/contracts/1.0/audit.schema.json",
+  "title": "Audit entry",
+  "description": "One line of ~/.agentkit/audit.jsonl. Hash-chained: hash = sha256(prev_hash + canonical JSON of the entry without hash).",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Contract major version"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "ts": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?)?$"
+    },
+    "actor": {
+      "type": "string",
+      "description": "aayush, or agent:<name>, or system:<module>"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "push",
+        "pr",
+        "merge",
+        "approve",
+        "reject",
+        "publish",
+        "spend",
+        "write_outside_repo",
+        "halt",
+        "unhalt",
+        "block",
+        "install_pack",
+        "promote",
+        "rollback",
+        "backup"
+      ]
+    },
+    "system": {
+      "type": "string",
+      "enum": [
+        "flok",
+        "thousand-turns",
+        "aso",
+        "seo",
+        "agentkit",
+        "jarvis",
+        "mission-control",
+        "store-perf",
+        "launch",
+        "career",
+        "leads",
+        "build-in-public",
+        "hardware",
+        "other"
+      ]
+    },
+    "target": {
+      "type": "string"
+    },
+    "gate_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._:-]{2,80}$"
+    },
+    "prev_hash": {
+      "type": "string",
+      "pattern": "^(genesis|[0-9a-f]{64})$"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "required": [
+    "v",
+    "seq",
+    "ts",
+    "actor",
+    "action",
+    "target",
+    "prev_hash",
+    "hash"
+  ],
+  "additionalProperties": false
+}

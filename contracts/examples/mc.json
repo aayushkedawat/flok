@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "repos": [
+    {
+      "name": "flok",
+      "path": "/Users/aayush/code/flok",
+      "system": "flok",
+      "kind": "flok"
+    },
+    {
+      "name": "video_maker_plugin",
+      "path": "/Users/aayush/code/video_maker_plugin",
+      "system": "thousand-turns",
+      "kind": "vm"
+    }
+  ]
+}

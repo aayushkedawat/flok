@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aayou.sh/contracts/1.0/span.schema.json",
+  "title": "Span",
+  "description": "One line of ~/.agentkit/traces/<yyyy-mm>.jsonl: one model call or tool call inside a job. Router decisions live here.",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Contract major version"
+    },
+    "trace_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._:-]{2,80}$"
+    },
+    "span_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._:-]{2,80}$"
+    },
+    "parent_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._:-]{2,80}$"
+    },
+    "job_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._:-]{2,80}$"
+    },
+    "system": {
+      "type": "string",
+      "enum": [
+        "flok",
+        "thousand-turns",
+        "aso",
+        "seo",
+        "agentkit",
+        "jarvis",
+        "mission-control",
+        "store-perf",
+        "launch",
+        "career",
+        "leads",
+        "build-in-public",
+        "hardware",
+        "other"
+      ]
+    },
+    "agent": {
+      "type": "string"
+    },
+    "pack": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "model",
+        "tool",
+        "check",
+        "gate"
+      ]
+    },
+    "task_type": {
+      "type": "string",
+      "description": "Router task type, e.g. classify, summarise, implement, review.risky"
+    },
+    "model": {
+      "type": "string",
+      "enum": [
+        "haiku",
+        "sonnet",
+        "opus",
+        "none"
+      ]
+    },
+    "prompt_version": {
+      "type": "string"
+    },
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "default",
+            "floor",
+            "pin",
+            "learned",
+            "escalated",
+            "probe",
+            "budget"
+          ]
+        },
+        "floor": {
+          "type": "string",
+          "enum": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "none"
+          ]
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "haiku",
+              "sonnet",
+              "opus",
+              "none"
+            ]
+          }
+        },
+        "shadow_of": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._:-]{2,80}$"
+        }
+      }
+    },
+    "started_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?)?$"
+    },
+    "ended_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?)?$"
+    },
+    "tokens_in": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "tokens_out": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "cost_usd": {
+      "type": "number",
+      "minimum": 0
+    },
+    "runner": {
+      "type": "string",
+      "enum": [
+        "api",
+        "max",
+        "local"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "failed",
+        "retried",
+        "blocked"
+      ]
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "score": {
+          "type": "number"
+        }
+      }
+    },
+    "input_ref": {
+      "type": "string"
+    },
+    "output_ref": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "v",
+    "trace_id",
+    "span_id",
+    "system",
+    "kind",
+    "started_at",
+    "status"
+  ],
+  "additionalProperties": false
+}

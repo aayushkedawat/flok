@@ -37,6 +37,7 @@ echo "== 1/2 /flok <goal>  (work dir: $WORK)"
 (cd "$PROJECT" && claude -p "/flok $GOAL" \
     --output-format stream-json --verbose \
     --plugin-dir "$REPO" \
+    --add-dir "$REPO" \
     --permission-mode acceptEdits \
     --allowedTools "${ALLOWED[@]}" \
     < /dev/null > "$TRANSCRIPT" 2> "$WORK/run.err") \
@@ -85,9 +86,24 @@ DRAFT="$(ls "$PROJECT"/.context/tasks/*/01-prd.draft.md 2>/dev/null | head -n 1)
 [ -n "$DRAFT" ] || fail "no .context/tasks/*/01-prd.draft.md after the run"
 echo "PRD draft: $DRAFT"
 
+STATUS_JSON="$(dirname "$DRAFT")/status.json"
+python3 - "$STATUS_JSON" "$REPO/templates/status.json" <<'PY' || fail "status.json keys differ from templates/status.json (see $STATUS_JSON)"
+import json, sys
+
+written = set(json.load(open(sys.argv[1], encoding="utf-8")))
+template = set(json.load(open(sys.argv[2], encoding="utf-8")))
+if written != template:
+    sys.exit(
+        "missing: %s; extra: %s"
+        % (sorted(template - written), sorted(written - template))
+    )
+print("status.json has the template's keys:", sorted(written))
+PY
+
 echo "== 2/2 /flok status  (fresh process)"
 (cd "$PROJECT" && claude -p "/flok status" \
     --plugin-dir "$REPO" \
+    --add-dir "$REPO" \
     --permission-mode acceptEdits \
     --allowedTools "${ALLOWED[@]}" \
     < /dev/null > "$STATUS_OUT" 2> "$WORK/status.err") \

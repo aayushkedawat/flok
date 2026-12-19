@@ -4,9 +4,9 @@
   "detect": { "any_files": ["package.json"] },
   "commands": {
     "install": { "run": "npm install", "timeout": 600 },
-    "build": { "run": "npm run build --if-present", "timeout": 600 },
+    "build": { "run": "npm run build --if-present", "timeout": 600, "only_if_package_script": "build" },
     "test": { "run": "npm test", "timeout": 900 },
-    "lint": { "run": "npm run lint --if-present", "timeout": 300 },
-    "format": { "run": "npm run format --if-present", "timeout": 300 }
+    "lint": { "run": "npm run lint --if-present", "timeout": 300, "only_if_package_script": "lint" },
+    "format": { "run": "npm run format --if-present", "timeout": 300, "only_if_package_script": "format" }
   }
 }

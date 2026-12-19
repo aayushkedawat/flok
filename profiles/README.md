@@ -27,10 +27,10 @@ Next to the cheat sheets, a stack can have a `<stack>.json`. It holds what the `
   "detect": { "any_files": ["package.json"] },
   "commands": {
     "install": { "run": "npm install", "timeout": 600 },
-    "build": { "run": "npm run build --if-present", "timeout": 600 },
+    "build": { "run": "npm run build --if-present", "timeout": 600, "only_if_package_script": "build" },
     "test": { "run": "npm test", "timeout": 900 },
-    "lint": { "run": "npm run lint --if-present", "timeout": 300 },
-    "format": { "run": "npm run format --if-present", "timeout": 300 }
+    "lint": { "run": "npm run lint --if-present", "timeout": 300, "only_if_package_script": "lint" },
+    "format": { "run": "npm run format --if-present", "timeout": 300, "only_if_package_script": "format" }
   }
 }
 ```
@@ -38,6 +38,7 @@ Next to the cheat sheets, a stack can have a `<stack>.json`. It holds what the `
 - `detect.any_files`: the profile matches if at least one of these files is in the project root. `detect.package_json_dependency` (optional) also requires that package in `package.json`; that is how `nestjs.json` is told apart from `node.json`.
 - `priority`: when several profiles match, the highest wins (flutter 30, nestjs 20, node and python 10).
 - `commands`: all five are required, each with the command line (`run`) and a `timeout` in seconds. The orchestrator runs `build`, `test` and `lint` after every coder wave; the Coder uses `format`; `install` is run when dependencies are missing.
+- `only_if_package_script` (optional, per command): the name of a `package.json` script the command depends on. If the project's `package.json` has no such script when the checks run, the check is recorded as `skipped` with the reason, not run and not passed. `node.json` sets it on `build`, `lint` and `format`, whose commands use `--if-present` and would otherwise exit 0 having done nothing.
 
 | Marker | Profile |
 |---|---|

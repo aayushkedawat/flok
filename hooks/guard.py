@@ -21,9 +21,17 @@ While it is on, it blocks:
   - Write or Edit of a file outside the repo.
 The session's scratchpad folder counts as inside for rm and for writes.
 
-This is a guard rail against mistakes, not a sandbox. It reads the command
-text: shell variables, `eval`, scripts and redirection (`> ../file`) are not
-followed. agentkit.guard (milestone R2) replaces it.
+It reads the command text the way a shell would split it: `#` comments and
+heredoc bodies are not commands (a heredoc or here-string fed to a shell is),
+redirections are not arguments, and a command is still seen behind `sudo`,
+`env`, `timeout`, `xargs` and the like, inside backticks or `$( )`, and after
+`bash -c`.
+
+This is a guard rail against mistakes, not a sandbox. Shell variables, `eval`,
+scripts, a command substitution inside double quotes and where a redirection
+writes (`> ../file`) are not followed. An agent can also turn the guard off by
+ending the task (status.json or active-task.txt are inside the repo).
+agentkit.guard (milestone R2) replaces it.
 """
 import json
 import os
@@ -32,8 +40,31 @@ import subprocess
 import sys
 
 PROTECTED = ("main", "master")
-OPERATORS = ("&&", "||", ";", "|", "&", "(", ")", "\n")
-WRAPPERS = ("sudo", "command", "env", "time", "nohup", "exec", "!", "{", "then", "do", "else")
+# Shell words that can stand in front of a command.
+KEYWORDS = ("!", "{", "then", "do", "else", "if", "elif", "while", "until")
+# Programs that run the command given after them, with their options that take
+# a value as the next word.
+WRAPPERS = {
+    "sudo": ("-u", "-g", "-p", "-C", "-D", "-h", "-R", "-T", "-U",
+             "--user", "--group", "--prompt", "--chdir", "--host"),
+    "doas": ("-u", "-C"),
+    "env": ("-u", "-C", "--unset", "--chdir"),
+    "timeout": ("-k", "-s", "--kill-after", "--signal"),
+    "xargs": ("-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a", "-J", "-R", "-S",
+              "--max-args", "--max-procs", "--max-lines", "--max-chars",
+              "--delimiter", "--arg-file"),
+    "nice": ("-n", "--adjustment"),
+    "ionice": ("-c", "-n", "-p"),
+    "time": ("-o", "-f", "--output", "--format"),
+    "stdbuf": ("-i", "-o", "-e"),
+    "caffeinate": ("-t", "-w"),
+    "exec": ("-a",),
+    "command": (),
+    "builtin": (),
+    "nohup": (),
+}
+# Characters that end a word even with no blank in front of them.
+META = ";|&()<>\n`"
 SHELLS = ("bash", "sh", "zsh", "dash")
 MAX_DEPTH = 3
 
@@ -106,74 +137,153 @@ def allowed_path(path, roots):
 
 # ------------------------------------------------------------ command parsing
 
-def split_commands(text):
-    """Split a shell command line into simple commands, each a list of words.
+def read_word(text, i):
+    """Read one shell word starting at text[i]. Returns (word or None, next index).
 
-    Understands quotes and backslashes well enough to keep quoted text as one
-    word, so `echo "git push origin main"` is one command with two words.
+    Quotes and backslashes are removed, so quoted text stays one word:
+    `echo "git push origin main"` is two words.
     """
-    commands, words, word, has_word = [], [], [], False
-    quote = None
+    out, seen, n = [], False, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "'":
+            end = text.find("'", i + 1)
+            if end < 0:
+                end = n
+            out.append(text[i + 1:end])
+            seen, i = True, end + 1
+        elif ch == '"':
+            seen, i = True, i + 1
+            while i < n and text[i] != '"':
+                if text[i] == "\\" and i + 1 < n and text[i + 1] in '"\\$`\n':
+                    i += 1
+                    if text[i] != "\n":
+                        out.append(text[i])
+                else:
+                    out.append(text[i])
+                i += 1
+            i += 1
+        elif ch == "\\" and i + 1 < n:
+            if text[i + 1] != "\n":
+                out.append(text[i + 1])
+                seen = True
+            i += 2
+        elif ch in " \t" or ch in META:
+            break
+        else:
+            out.append(ch)
+            seen, i = True, i + 1
+    return ("".join(out) if seen else None), i
+
+
+def skip_blanks(text, i):
+    while i < len(text) and text[i] in " \t":
+        i += 1
+    return i
+
+
+def split_commands(text):
+    """Split a shell command line into simple commands.
+
+    Returns a list of (words, bodies): the command's words, and the text of
+    any heredoc or here-string given to it. Left out, because a shell does not
+    run them as part of the command: `#` comments, heredoc bodies (kept only
+    in `bodies`), and redirections with their targets.
+    """
+    commands, words, bodies, pending = [], [], [], []
     i, n = 0, len(text)
 
-    def end_word():
-        nonlocal word, has_word
-        if has_word:
-            words.append("".join(word))
-        word, has_word = [], False
-
     def end_command():
-        nonlocal words
-        end_word()
+        nonlocal words, bodies
         if words:
-            commands.append(words)
-        words = []
+            commands.append((words, bodies))
+        words, bodies = [], []
 
     while i < n:
         ch = text[i]
-        if quote == "'":
-            if ch == "'":
-                quote = None
-            else:
-                word.append(ch)
-        elif quote == '"':
-            if ch == '"':
-                quote = None
-            elif ch == "\\" and i + 1 < n and text[i + 1] in '"\\$`\n':
-                i += 1
-                if text[i] != "\n":
-                    word.append(text[i])
-            else:
-                word.append(ch)
-        elif ch in "'\"":
-            quote, has_word = ch, True
-        elif ch == "\\" and i + 1 < n:
+        if ch in " \t":
             i += 1
-            if text[i] != "\n":
-                word.append(text[i])
-                has_word = True
+        elif ch == "\n":
+            end_command()
+            i += 1
+            # The lines after this one are the bodies of the heredocs opened
+            # on it, in order, each up to its delimiter.
+            for delimiter, strip_tabs, body in pending:
+                lines = []
+                while i < n:
+                    end = text.find("\n", i)
+                    if end < 0:
+                        end = n
+                    line = text[i:end]
+                    i = min(end + 1, n)
+                    if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                        break
+                    lines.append(line)
+                body.append("\n".join(lines))
+            pending = []
+        elif ch == "#":
+            # Only reached at the start of a word: a comment, to the line's end.
+            end = text.find("\n", i)
+            i = n if end < 0 else end
         elif text.startswith(("&&", "||"), i):
             end_command()
-            i += 1
-        elif ch in ";|&()\n":
+            i += 2
+        elif text.startswith("&>", i):
+            i += 1  # `&>file`: the redirection is handled on the next turn
+        elif ch in ";|&()`":
             end_command()
-        elif ch in " \t":
-            end_word()
+            i += 1
+        elif text.startswith("<<", i) and not text.startswith("<<<", i):
+            i += 2
+            strip_tabs = i < n and text[i] == "-"
+            if strip_tabs:
+                i += 1
+            delimiter, i = read_word(text, skip_blanks(text, i))
+            if delimiter:
+                pending.append((delimiter, strip_tabs, bodies))
+        elif ch in "<>":
+            here_string = text.startswith("<<<", i)
+            while i < n and text[i] in "<>|&":
+                i += 1
+            if i < n and text[i] == "(":
+                continue  # process substitution: the ( starts a command
+            target, i = read_word(text, skip_blanks(text, i))
+            if here_string and target is not None:
+                bodies.append(target)
         else:
-            word.append(ch)
-            has_word = True
-        i += 1
+            word, end = read_word(text, i)
+            if word is not None and not (
+                # `2>file`: the 2 belongs to the redirection.
+                word.isdigit() and end == i + len(word) and end < n and text[end] in "<>"
+            ):
+                words.append(word)
+            i = end if end > i else i + 1
     end_command()
     return commands
 
 
 def strip_prefix(words):
-    """Drop leading VAR=value words and wrappers such as sudo or env."""
+    """Drop what can stand in front of a command: VAR=value words, shell
+    keywords, and wrappers such as `sudo -u me` or `timeout 60` with their
+    own options."""
     words = list(words)
-    while words and (
-        words[0] in WRAPPERS or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0])
-    ):
+    while words:
+        head = words[0]
+        if head in KEYWORDS or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", head):
+            words.pop(0)
+            continue
+        name = os.path.basename(head)
+        if name not in WRAPPERS:
+            break
         words.pop(0)
+        while words and words[0].startswith("-") and len(words[0]) > 1:
+            option = words.pop(0)
+            if option == "--":
+                break
+            if option in WRAPPERS[name] and words:
+                words.pop(0)
+        if name == "timeout" and words:
+            words.pop(0)  # the duration
     return words
 
 
@@ -300,7 +410,7 @@ def check_rm(words, directory, roots, shown):
 
 
 def check_command(text, directory, roots, depth=0):
-    for words in split_commands(text):
+    for words, bodies in split_commands(text):
         words = strip_prefix(words)
         if not words:
             continue
@@ -321,6 +431,9 @@ def check_command(text, directory, roots, depth=0):
                 if re.match(r"^-[a-z]*c$", arg):
                     check_command(words[i + 1], directory, roots, depth + 1)
                     break
+            # A heredoc or here-string given to a shell is run by it.
+            for body in bodies:
+                check_command(body, directory, roots, depth + 1)
 
 
 def check_write(tool, tool_input, directory, roots):

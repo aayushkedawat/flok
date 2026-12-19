@@ -8,10 +8,12 @@ and run in the same temp world as tests/test_guard.py.
 Run with: python3 -m unittest discover tests
 """
 import json
+import sys
 import unittest
 from pathlib import Path
 
-import test_guard as base
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_guard as base  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES = ROOT / "tests" / "fixtures" / "hook-inputs" / "cases-review.json"

@@ -76,16 +76,17 @@ Each stage's output is first written as a `.draft.md` file, shown to you in full
 A coder wave is never done on the Coder's word. After every Coder dispatch the orchestrator runs the project's real build, test and lint commands itself, reads the exit codes, and records the result.
 
 - **Where the commands come from.** `profiles/` has one JSON file per supported stack (`node.json`, `nestjs.json`, `flutter.json`, `python.json`): how to detect the stack, and the `install`, `build`, `test`, `lint` and `format` commands, each with a timeout in seconds. `/flok-init` (or `/flok`, before the first coder wave) runs `scripts/detect_profile.py`, shows you the commands, and writes what you confirm to `.flok/profile.json` in your project. That file is yours: edit it whenever a command is wrong, and commit it. For a stack with no JSON profile (Go, Rust, .NET today) you are asked for the commands.
-- **How the checks run.** `scripts/run_checks.py` runs `build`, then `test`, then `lint`, stops at the first one that fails or runs past its timeout, and appends a record to the `checks` list in the task's `status.json`:
+- **How the checks run.** `scripts/run_checks.py` runs `build`, then `test`, then `lint`, stops at the first one that fails or runs past its timeout, and keeps one record per wave in the `checks` list in the task's `status.json`:
   ```json
-  { "wave": 1, "at": "2026-12-19T12:00:00+05:30", "stack": "node",
+  { "wave": 1, "state": "finished", "at": "2026-12-19T12:00:00+05:30", "stack": "node", "pid": 4242,
     "build": { "status": "failed", "exit_code": 1, "command": "npm run build --if-present", "seconds": 0.4, "log": "checks/wave-1-build.log" },
     "test": { "status": "not_run", "exit_code": null, "command": "npm test" },
     "lint": { "status": "not_run", "exit_code": null, "command": "npm run lint --if-present" } }
   ```
   The full output of each command is kept next to `status.json` in `checks/`.
+- **A run that is cut short is not a result.** The record is written with `state` `running` before the first command starts and becomes `finished` only at the end. The orchestrator goes by a record only if it is `finished` and is for the wave it just ran, so a killed run can never leave an earlier wave's pass standing in for this one. If the run is stopped (SIGTERM or Ctrl-C), the command it started is killed with it and the wave is recorded as `interrupted`. The commands run in a separate runner process: when a run takes longer than one Bash call may (10 minutes), the script hands back with exit code 3 after 9 minutes and `run_checks.py --wait` collects the same wave later. Exit codes: 0 passed, 1 a check failed or timed out, 2 could not run, 3 still running, 4 the `checks` list in `status.json` is malformed, 5 interrupted.
 - **What a failure does.** The Coder is dispatched again with the failing output and the log's path, and the checks run again when it returns. These rounds count against the same retry limit as failed tests and reviews.
-- **What is not a pass.** A check with no command is recorded as `skipped` and reported to you as not verified. On a plain Node project with no `build` script, `npm run build --if-present` passes without doing anything; a syntax error then shows up in `test`.
+- **What is not a pass.** A check with nothing to run is recorded as `skipped`, with the `reason`, and reported to you as not verified. That covers a check with no command, and a command tied to a `package.json` script that is not there (`"only_if_package_script"` in the profile): on a plain Node project with no `build` or `lint` script those two checks are `skipped`, not passed, and a syntax error shows up in `test`.
 
 The Coder still loads a stack cheat sheet from `profiles/*.md` (Flutter, Node, Go, Python, .NET, Rust, or a generic fallback) for conventions. Add a `profiles/<stack>.md` and, for checks, a `profiles/<stack>.json` to extend flok to another ecosystem.
 
@@ -105,7 +106,16 @@ It is on only while a flok task is active in the project: `.context/active-task.
 
 The session's scratchpad folder counts as inside the repo for deletes and writes. A blocked call gets a message that says what was blocked and what to do instead, and the orchestrator is told to report the block, not to work around it.
 
-Two things to know. Because writes under `~/.claude/` are outside the repo, Claude Code's own plan and memory files cannot be written while a flok task is active. And the hook is a guard rail against mistakes, not a sandbox: it reads the command text, so shell variables, `eval`, scripts and redirection such as `> ../file` are not followed. The agentkit guard (milestone R2 of the wider plan) replaces it.
+It reads the command the way a shell splits it. A `#` comment and the body of a heredoc are not commands, so text in them is neither blocked nor able to hide what follows (a heredoc or here-string fed to `bash` or `sh` is checked as commands). A redirection is not an argument, so `git push origin main>/dev/null` is still a push to `main`. A command is still seen behind `sudo`, `env`, `timeout`, `xargs`, `nohup` and similar wrappers, inside backticks or `$( )`, as an `if` or `while` condition, and after `bash -c`. Quoted text is left alone: `echo "git push origin main"` is allowed.
+
+Limits:
+
+- **It is a guard rail against mistakes, not a sandbox.** Shell variables (except in `rm` paths), `eval`, scripts, a command substitution inside double quotes, a heredoc piped into a shell (`cat <<EOF | bash`), and where a redirection writes (`> ../file`) are not followed.
+- **An agent can end the task to turn the guard off.** The guard is on while `.context/active-task.txt` names a task whose `status.json` stage is not `shipped`. Both files are inside the repo, where writes are allowed, and the orchestrator has to write them. So an agent that sets the stage to `shipped`, or changes or deletes `active-task.txt`, has turned the guard off for its next call. The hook stops mistakes; it does not stop an agent that sets out to get round it.
+- **It fails open.** A crash in the hook is a visible, non-blocking error.
+- **Plan and memory files cannot be written during a task.** Writes under `~/.claude/` are outside the repo, so Claude Code's own plan and memory files are blocked while a flok task is active.
+
+The agentkit guard (milestone R2 of the wider plan) replaces it.
 
 ### Gate events
 

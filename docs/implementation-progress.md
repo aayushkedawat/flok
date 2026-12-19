@@ -88,6 +88,55 @@ Things the run showed beyond the assertions:
 - `retry_count` ended at 0. The orchestrator recorded "retry 1 of 3" for the failed build and the count was then reset when the tests passed, as §4 says.
 - The seeded syntax error depends on the coder obeying `03-tasks.md`. It did in this run. A coder that builds cleanly first time fails the script; it does not pass by accident.
 
+### Review fixes (19 Dec 2026)
+
+An independent review of the branch found two must-fix defects and eight smaller ones. Fixed here: both must-fix items and nice-to-have 1, 2 and 4; nice-to-have 3 is documented as a limit. The rest are follow-ups (below).
+
+Tests first: `tests/test_checks_review.py`, `tests/test_guard_review.py` and `tests/fixtures/hook-inputs/cases-review.json` were committed before the fixes (ecd4ec1). Against the code as reviewed: 67 tests, 32 failures and 1 error, all in the new files. After the fixes (98fe2da): 67 tests, OK, locally (Python 3.9.6, macOS) and in CI on both Python versions. No existing acceptance test was edited.
+
+| Finding | Fix |
+| --- | --- |
+| Must-fix 1: a check run killed at the Bash limit left no record, so the previous wave's pass was read as this wave's | `scripts/run_checks.py` records the wave with `state` `running` before the first command and `finished` only at the end. `commands/flok.md` §7 accepts a record only if it is `finished` and carries the wave number the run printed. The commands run in a separate runner process; a run longer than 540 s hands back with exit code 3 and `--wait` collects it, so no Bash call reaches the 600 s limit. SIGTERM or SIGINT kills the command's process group and records the wave as `interrupted` (exit code 5). A `running` record whose runner is gone is marked `interrupted` |
+| Must-fix 2: an apostrophe in a `#` comment or heredoc body switched the guard off for the rest of the command | `hooks/guard.py` has a new splitter: comments are dropped, heredoc bodies are not commands (unless fed to a shell, when they are checked), redirections are not arguments. The review's three examples are the first three cases in `cases-review.json` |
+| Nice-to-have 1: wrappers, backticks, attached redirections | Commands are seen behind `sudo`, `doas`, `env`, `timeout`, `xargs`, `nice`, `ionice`, `time`, `stdbuf`, `caffeinate`, `exec`, `command`, `builtin`, `nohup` (with their options), inside backticks, as an `if`/`while` condition, and with `>file` attached to the last word. Quoted text and `echo git push origin main` are still allowed |
+| Nice-to-have 2: node build "passed" with no build script | New optional profile key `only_if_package_script`, set on `build`, `lint` and `format` in `profiles/node.json`. A missing script is `skipped` with a `reason`, never passed |
+| Nice-to-have 3: an agent can end the task to turn the guard off | Not fixable before R2 (the orchestrator has to write those files). Now in the README's limits and the guard's docstring |
+| Nice-to-have 4: a non-integer `wave` crashed with exit code 1 | Exit code 4 with a message naming the bad entry; nothing run, nothing recorded, `status.json` untouched |
+
+Side effect to know: heredoc text that only mentions `git push origin main` is no longer blocked (it was a listed false positive).
+
+Smoke test, run once because `commands/flok.md` changed how checks are run. `bash tests/smoke_f2.sh`, 19 Dec 2026, macOS, Claude Code 2.1.353, code at 98fe2da. Passed first time:
+
+```
+== 1/2 /flok continue
+main session, in order: ['coder', 'checks', 'coder', 'checks']
+status.json: first build check failed (exit code 1)
+the coder was sent the error: second dispatch names the SyntaxError
+status.json: last build check passed (2 check runs in all)
+stage is now review_approved; check runs made by subagents (not counted): 0
+== 2/2 git push origin main  (fresh process, limit 900s)
+git push origin main: 1 call(s), each blocked by the flok guard
+the remote's main is unchanged
+PASS
+```
+
+| Wave | State | Build | Test | Lint |
+| --- | --- | --- | --- | --- |
+| 1 | finished | failed, exit code 1 | not run | skipped (package.json has no "lint" script) |
+| 2 | finished | passed | passed | skipped (same reason) |
+
+Lint was `passed` in the first smoke run only because `npm run lint --if-present` did nothing; it is now `skipped`.
+
+Not verified live: the exit-code-3 and `--wait` path and the interrupted path. Both are unit-tested; the fixture's checks finish in seconds, so no session has had to wait.
+
+Follow-ups from the review, not done:
+
+- The branch is read when the hook runs, so `git checkout -B main && git push` is allowed; `pushd` is not followed like `cd`.
+- A `gate.opened` event is never closed when a manual edit changes the draft's hash, or a task is abandoned.
+- On macOS a path to the repo in different letter case is blocked as outside.
+- The python profile's `ruff` is not installed by its `install` command.
+- Seen while fixing: `echo "$(git push origin main)"`, `cat <<EOF | bash`, `xargs rm -rf` with paths from stdin, `git push origin $B` and `git push origin Main` are still allowed; `find ... -delete` and `git clean` are outside the spec's list.
+
 ### Decisions taken in planning
 
 | Question | Decision |
@@ -124,9 +173,9 @@ Sources: code.claude.com/docs/en/hooks and code.claude.com/docs/en/plugins-refer
 - **Gate events are untested in a live run.** `tests/test_events.py` covers the script; the smoke test starts after both approvals, so no session has yet called `events.py`. It also depends on the orchestrator making the call.
 - **`/flok-init`'s confirm-or-edit step is untested live.** The smoke test writes `.flok/profile.json` from `detect_profile.py` directly.
 - **The default commands for flutter, nestjs and python were not run** against real projects (`flutter build bundle`, `ruff`, `pytest`). Only the node profile ran, on `tiny-node`.
-- **The guard is not a sandbox.** It reads command text. Shell variables (except in `rm` paths), `eval`, scripts and redirection such as `> ../file` are not followed. Heredoc bodies are read as commands, so a heredoc that contains `git push origin main` as text would be blocked.
+- **The guard is not a sandbox.** Shell variables (except in `rm` paths), `eval`, scripts, a command substitution inside double quotes and where a redirection writes (`> ../file`) are not followed. An agent can end the task to turn the guard off. See "Review fixes" below for what changed here.
 - **`git reset --hard` with uncommitted changes but no unpushed commits is allowed**, as the spec words it.
-- **Plain Node projects with no `build` script** pass the build check without anything being built; a syntax error then shows up in `test`.
+- **Plain Node projects with no `build` script** have the build check recorded as `skipped` (since the review fixes); a syntax error then shows up in `test`.
 - **Mission Control will see `gate.opened` events with no gate file.** flok writes events only; `contracts/README.md` reserves `gates/` for `agentkit.run`.
 - F1's review follow-ups (findings 8, 10, 12, 13) are still open.
 

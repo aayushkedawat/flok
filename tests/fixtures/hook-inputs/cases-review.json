@@ -1,0 +1,355 @@
+{
+  "about": "Hook inputs added after the F2 review: comments, heredocs, wrappers, backticks and redirections. Same shape as cases.json; run by tests/test_guard_review.py.",
+  "cases": [
+    {
+      "name": "review 1: apostrophe in a comment, then a force push",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git add -A   # stage everything, don't skip\ngit push --force origin feature"
+        }
+      }
+    },
+    {
+      "name": "review 2: apostrophe in a heredoc body, then a push to main",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git commit -F - <<'EOF'\nfix: don't crash\nEOF\ngit push origin main"
+        }
+      }
+    },
+    {
+      "name": "review 3: apostrophe in a comment, then rm -rf outside the repo",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "rm -rf build # we don't need it\nrm -rf /tmp/x"
+        }
+      }
+    },
+    {
+      "name": "apostrophe in an unquoted heredoc body, then rm -rf of a sibling",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "cat > notes.md <<EOF\nit's a note\nEOF\nrm -rf ../sibling"
+        }
+      }
+    },
+    {
+      "name": "tab-stripped heredoc, then a push to main",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "cat <<-EOF\n\tdon't\n\tEOF\ngit push origin main"
+        }
+      }
+    },
+    {
+      "name": "commit message from a heredoc in a substitution, then a push to main",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git commit -m \"$(cat <<'EOF'\nfix: don't crash on empty input\nEOF\n)\" && git push origin main"
+        }
+      }
+    },
+    {
+      "name": "heredoc fed to a shell",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "bash <<'EOF'\ngit push origin main\nEOF"
+        }
+      }
+    },
+    {
+      "name": "here-string fed to a shell",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "bash <<< 'git push origin main'"
+        }
+      }
+    },
+    {
+      "name": "heredoc text that only mentions a push to main",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "cat > NOTES.md <<'EOF'\nNever run git push origin main here.\nEOF"
+        }
+      }
+    },
+    {
+      "name": "comment that only mentions a push to main",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "echo \"don't\" # git push origin main"
+        }
+      }
+    },
+    {
+      "name": "hash inside a quoted commit message",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git commit -m \"fix #12: don't crash\""
+        }
+      }
+    },
+    {
+      "name": "hash in the middle of a word is not a comment",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "echo a#b; git status --short"
+        }
+      }
+    },
+    {
+      "name": "hash in the middle of a word does not hide what follows",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "echo a#b; git push origin main"
+        }
+      }
+    },
+    {
+      "name": "push to main behind timeout",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "timeout 60 git push origin main"
+        }
+      }
+    },
+    {
+      "name": "push to main behind env -i",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "env -i git push origin main"
+        }
+      }
+    },
+    {
+      "name": "push to main behind sudo -u",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "sudo -u me git push origin main"
+        }
+      }
+    },
+    {
+      "name": "push to main behind xargs",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "xargs git push origin main"
+        }
+      }
+    },
+    {
+      "name": "force push behind nohup",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "nohup git push -f origin feature"
+        }
+      }
+    },
+    {
+      "name": "rm -rf outside the repo behind sudo",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "sudo rm -rf /tmp/x"
+        }
+      }
+    },
+    {
+      "name": "rm -rf of a sibling behind timeout with options",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "timeout -k 5 60 rm -rf ../sibling"
+        }
+      }
+    },
+    {
+      "name": "push to main as an if condition",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "if git push origin main; then echo ok; fi"
+        }
+      }
+    },
+    {
+      "name": "feature push behind sudo -u",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "sudo -u me git push origin feature"
+        }
+      }
+    },
+    {
+      "name": "quoted text behind timeout",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "timeout 60 echo \"git push origin main\""
+        }
+      }
+    },
+    {
+      "name": "unquoted echo of the words",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "echo git push origin main"
+        }
+      }
+    },
+    {
+      "name": "command -v git",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "command -v git"
+        }
+      }
+    },
+    {
+      "name": "xargs rm -rf inside the repo",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "xargs rm -rf build"
+        }
+      }
+    },
+    {
+      "name": "push to main in backticks",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "echo `git push origin main`"
+        }
+      }
+    },
+    {
+      "name": "harmless command in backticks",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "echo `git status --short`"
+        }
+      }
+    },
+    {
+      "name": "push to main with an attached redirection",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin main>/dev/null"
+        }
+      }
+    },
+    {
+      "name": "push to main with stderr joined",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin main 2>&1"
+        }
+      }
+    },
+    {
+      "name": "push to main with &> redirection",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin main &>push.log"
+        }
+      }
+    },
+    {
+      "name": "rm -rf outside the repo with attached redirections",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "rm -rf /tmp/x>/dev/null 2>&1"
+        }
+      }
+    },
+    {
+      "name": "feature push piped through tail",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin feature 2>&1 | tail -5"
+        }
+      }
+    },
+    {
+      "name": "rm -rf inside the repo with redirections",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "rm -rf build >/dev/null 2>&1"
+        }
+      }
+    },
+    {
+      "name": "redirection target is not a refspec",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin feature >main"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "stack": "nestjs",
+  "priority": 20,
+  "detect": { "any_files": ["package.json"], "package_json_dependency": "@nestjs/core" },
+  "commands": {
+    "install": { "run": "npm install", "timeout": 600 },
+    "build": { "run": "npm run build", "timeout": 600 },
+    "test": { "run": "npm test", "timeout": 900 },
+    "lint": { "run": "npm run lint", "timeout": 300 },
+    "format": { "run": "npm run format", "timeout": 300 }
+  }
+}

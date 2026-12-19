@@ -8,5 +8,6 @@
   "last_review": null,
   "retry_count": 0,
   "retry_limit": 3,
+  "checks": [],
   "history": []
 }

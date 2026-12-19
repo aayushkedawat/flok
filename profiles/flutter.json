@@ -1,0 +1,12 @@
+{
+  "stack": "flutter",
+  "priority": 30,
+  "detect": { "any_files": ["pubspec.yaml"] },
+  "commands": {
+    "install": { "run": "flutter pub get", "timeout": 600 },
+    "build": { "run": "flutter build bundle", "timeout": 900 },
+    "test": { "run": "flutter test", "timeout": 1800 },
+    "lint": { "run": "flutter analyze", "timeout": 600 },
+    "format": { "run": "dart format .", "timeout": 300 }
+  }
+}

@@ -137,7 +137,10 @@ class GateEvents(unittest.TestCase):
         self.opened()
         self.decided()
         self.assertFalse(self.state.exists())
-        self.assertEqual(sorted(p.name for p in self.home.iterdir()), [])
+        # Apple's /usr/bin/python3 creates ~/Library/Caches at start-up, before
+        # any of events.py runs. Nothing else may appear.
+        left = sorted(p.name for p in self.home.iterdir() if p.name != "Library")
+        self.assertEqual(left, [])
 
 
 class Wiring(unittest.TestCase):

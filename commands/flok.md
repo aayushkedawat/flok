@@ -52,7 +52,7 @@ Never guess silently past ambiguity about which stage you're in or what the deve
    - `status.json`, from `${CLAUDE_PLUGIN_ROOT}/templates/status.json`: fill in `task`, `title`, `created`; leave `stage: "brief_created"`, `pending_approval: null`, `retry_count: 0`, `retry_limit: 3`.
    - Do **not** create `01-prd.md` and the later files yet. Those are created as drafts when their stage starts (the specialists start from `${CLAUDE_PLUGIN_ROOT}/templates/01-prd.md`, `${CLAUDE_PLUGIN_ROOT}/templates/02-architecture.md`; you create `03-tasks.md` and `04-review-log.md` from `${CLAUDE_PLUGIN_ROOT}/templates/03-tasks.md` and `${CLAUDE_PLUGIN_ROOT}/templates/04-review-log.md` when §2 calls for them).
 4. Write `.context/active-task.txt` containing just the task folder name.
-5. Confirm `00-brief.md`, `status.json` and `.context/active-task.txt` exist on disk. If a write failed or was denied, fix that first; a specialist dispatched before its input files exist has nothing to work from.
+5. Create these files with the Write tool, not with shell redirection or heredocs. Then confirm `00-brief.md`, `status.json` and `.context/active-task.txt` exist on disk. If a write failed or was denied, fix that first. **Never send the dispatch in the same message as the writes it depends on:** wait for the write results, then dispatch. A specialist dispatched before its input files exist has nothing to work from.
 6. Proceed to §2 (dispatch the Product Manager) unless you are still waiting on clarifying answers.
 
 ## 2. The stage state machine
@@ -104,7 +104,7 @@ Coder, Tester and Reviewer stages don't produce a standalone draft file in the s
 
 ## 5. Dispatching specialists
 
-- One Agent tool call per dispatch, with `subagent_type` set to the name from the table at the top. Pass the specialist exactly the files it needs (paths under the task folder) plus any developer feedback relevant to this round. Don't paste whole file contents into the prompt when a path will do; subagents can read files themselves.
+- One Agent tool call per dispatch, with `subagent_type` set to the name from the table at the top, sent only after every file that specialist needs is confirmed on disk and the stage write (where §2 calls for one first) has succeeded. Pass the specialist exactly the files it needs (paths under the task folder) plus any developer feedback relevant to this round. Don't paste whole file contents into the prompt when a path will do; subagents can read files themselves.
 - A specialist starts with a fresh context and knows nothing about this conversation. Its prompt must stand on its own: the task folder path, which file to produce or update, whether this is a first or a revision round, and what to report back.
 - When the specialist returns, check that the file it was meant to produce exists before you record the transition. If it does not, report that to the developer instead of advancing.
 - Never let a specialist decide it is time to move to the next stage. That is your call, driven by `status.json`, after developer approval where required.

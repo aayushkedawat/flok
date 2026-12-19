@@ -2,14 +2,14 @@
 
 ## F1: orchestration moved into the `/flok` command
 
-Status: **COMPLETED, with one open point for review** (the smoke test's permissions, below). Branch `flok-f1`, 19 Dec 2026. Spec: `docs/milestones/F1.md`.
+Status: **COMPLETED**, PR open against `main`, not merged. Branch `flok-f1`, 19 Dec 2026. Spec: `docs/milestones/F1.md`.
 
 ### Done when
 
 | Line | Result | Evidence |
 | --- | --- | --- |
 | `python3 -m unittest discover tests` passes | Pass | 11 tests, output below |
-| `tests/smoke.sh` passes and the transcript shows the product manager running as a subagent | Pass, at commit eebf1de | Output and transcript extract below |
+| `tests/smoke.sh` passes and the transcript shows the product manager running as a subagent | Pass | Output and transcript extract below |
 | README and the PRD amendment are updated | Done | `README.md`, `docs/PRD.md` section 5.8; checked by three of the static tests |
 
 ### Tests first
@@ -21,7 +21,7 @@ Ran 11 tests in 0.003s
 FAILED (failures=11)
 ```
 
-They were not edited afterwards. After the implementation (eebf1de):
+`tests/test_static.py` was not edited afterwards (`tests/smoke.sh` was, once, with approval; see below). After the implementation:
 
 ```
 $ python3 -m unittest discover tests
@@ -36,32 +36,49 @@ OK
 
 ### Smoke test
 
-Run once, on macOS with Claude Code 2.1.353, against a copy of `tests/fixtures/tiny-node`:
+Final run: 19 Dec 2026, macOS, Claude Code 2.1.353, against a copy of `tests/fixtures/tiny-node`, with the code as committed on this branch.
 
 ```
 $ bash tests/smoke.sh
 == 1/2 /flok <goal>
-subagent calls from the main session: ['flok:flok-product-manager', 'flok:flok-product-manager']
+subagent calls from the main session: ['flok:flok-product-manager']
 PRD draft: .../tiny-node/.context/tasks/2026-12-19-array-sum/01-prd.draft.md
+status.json has the template's keys: ['coder_progress', 'created', 'history', 'last_review', 'pending_approval', 'retry_count', 'retry_limit', 'stage', 'task', 'title']
 == 2/2 /flok status  (fresh process)
-**Task:** `2026-12-19-array-sum` — Add a function that returns the sum of an array, with a test
+**Task:** `2026-12-19-array-sum` — Array sum function with test
 **Stage:** `prd_drafted`
-**Waiting on you:** the PRD draft `.context/tasks/2026-12-19-array-sum/01-prd.draft.md` is awaiting your approval (surfaced 2026-12-18 18:53 UTC). Nothing moves to the Architect until you approve it or ask for changes.
-Retries: 0 of 3. I changed nothing and dispatched nothing.
+**Waiting on you:** the PRD draft `01-prd.draft.md` is awaiting your approval (surfaced 2026-12-18 23:46 UTC). Nothing else is in progress — the Architect won't be dispatched until the PRD is approved.
 PASS: flok-product-manager ran as a subagent and the task resumed as awaiting approval.
 ```
 
-From the stream-json transcript: the main session called `Agent` with `subagent_type: "flok:flok-product-manager"`; the events that followed carry that call's `parent_tool_use_id` (the subagent's own Read, Glob and Write calls, ending with the Write of `01-prd.draft.md`). The main session then hashed the draft with `shasum -a 256` and wrote `status.json` with `stage: "prd_drafted"` and a `pending_approval` entry holding the hash. The init event listed six `flok:` agents and no `flok-manager`, and gave the working tree as the plugin path, so the installed flok 0.1.1 was not what ran.
+Order of calls in the stream-json transcript:
 
-### What the smoke run showed that the pass does not
+1. Main session: reads the templates, then three `Write` calls (`00-brief.md`, `status.json`, `active-task.txt`).
+2. Main session: one `Agent` call with `subagent_type: "flok:flok-product-manager"`.
+3. Events carrying that call's `parent_tool_use_id`: the subagent reads the brief, `templates/01-prd.md` and the fixture's files, then writes `01-prd.draft.md`.
+4. Main session: `shasum -a 256` on the draft, then writes `status.json` with `stage: "prd_drafted"`, the hash in `pending_approval`, and two `history` entries.
 
-1. **Templates were not readable in the headless run.** The plugin's `templates/` folder is outside the project directory, and `tests/smoke.sh` does not grant access to it. Three reads of template files were refused. The orchestrator wrote `00-brief.md` and `status.json` from the command text instead, and the product manager wrote the PRD without its template. The resulting `status.json` differs from the template: `coder_progress` is `null` and `last_review` is missing. The smoke test's assertions do not look at this, so it passed.
-2. **The run took 20 minutes; about 18 were two permission requests waiting nine minutes each before being refused.**
-3. **The product manager was dispatched twice.** The first dispatch went out before the brief was on disk (a Bash write had been refused), so it found nothing and returned. Since then `commands/flok.md` §1 has a step to confirm the files exist before dispatching. That one sentence was added after the smoke run and has not been smoke-tested.
+No permission was refused. The init event listed six `flok:` agents and no `flok-manager`, and gave the working tree as the plugin path, so the installed flok 0.1.1 was not what ran.
 
-Proposed fix for 1 and 2, **not made, because it changes an acceptance test**: add `--add-dir "$REPO"` to both `claude` calls in `tests/smoke.sh`. No assertion changes. A stricter option on top: assert that the `status.json` written has the same keys as `templates/status.json`.
+### Smoke runs before the final one
 
-Still to be checked by hand in an interactive session: whether reading the templates from the installed plugin folder prompts for permission.
+| Run | Result | What it showed |
+| --- | --- | --- |
+| 1 (eebf1de, original `smoke.sh`) | Pass, 20 minutes | Template reads were refused because `templates/` is outside the project folder; two permission requests waited nine minutes each. `status.json` was written from the command text and did not match the template (`coder_progress: null`, no `last_review`). The product manager was dispatched twice, the first time before the brief existed. |
+| 2 (after the approved `smoke.sh` change) | Pass, 100 seconds | Templates read, key check green. Still two dispatches: the orchestrator sent a shell heredoc write and the dispatch in one message; the write was refused and the dispatch went ahead. |
+| 3 (after tightening `commands/flok.md` §1 and §5) | First half pass, second half failed | One dispatch, no refusals. `/flok status` exited non-zero with "You've hit your 5-hour limit": the account's usage limit, not flok. |
+| 4 | Stopped by hand | The subagent's model call produced nothing for 20 minutes with no tool call pending. Stopped and rerun. |
+| 5 | Pass | The final run above. About 94 seconds of work; the wall time was longer because one model call inside the subagent again stalled for 16 minutes before continuing. |
+
+Changes that came out of these runs:
+
+- `tests/smoke.sh` (acceptance test, changed with approval on 19 Dec 2026, nothing else in the tests touched): `--add-dir "$REPO"` on both `claude` calls, and an assertion that the written `status.json` has exactly the keys of `templates/status.json`.
+- `commands/flok.md` §1 and §5: create the task files with the Write tool, confirm they exist, and never send a dispatch in the same message as the writes it depends on.
+
+Open points:
+
+- Slow or stalled model calls inside a subagent (runs 4 and 5) are outside flok, but `tests/smoke.sh` has no timeout, so a stall looks like a hang. A timeout would be another change to the acceptance test; not made.
+- Still to be checked by hand in an interactive session: whether reading the templates from the installed plugin folder prompts for permission. The headless run needed `--add-dir` for it.
 
 ### Findings recorded for the PR description
 
@@ -72,5 +89,5 @@ Still to be checked by hand in an interactive session: whether reading the templ
 ### Not done (out of scope or left for you)
 
 - No CI and no CLAUDE.md change (neither is in F1.md).
-- Nothing pushed, no PR opened.
+- Not merged; that is yours.
 - The master plan's wider F1 line (architecture draft via subagent, resume mid-stage) is covered by the command's procedure but not by a test; F1.md only asks for the PRD and status checks.

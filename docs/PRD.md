@@ -76,6 +76,16 @@ You → MANAGER (single entry point)
 * Handles branch creation, commits, PR description, labels, merge strategy.
 * Only invoked once Tester and Reviewer stages are both green.
 
+### 5.8 Amendment (v0.2, milestone F1): the Manager is now the `/flok` command
+
+In v0.1 the Manager (5.1) was a subagent, `flok-manager`, that `/flok` handed every request to, and it was told to start the six specialists itself. That did not work in practice: the pipeline either stopped at the first hand-off or the Manager did every stage itself in one context, so the specialists never ran with a context of their own. A Manager inside a subagent also cannot hold the approval conversation with the developer, and at the time subagents could not start other subagents at all.
+
+From v0.2 the orchestrator is the `/flok` command, running in the main session. It does everything 5.1 describes (single entry point, state machine, approval gating, retry loops) and dispatches each specialist as a subagent. Specialists never dispatch anything: no agent file lists the Agent (Task) tool, and `tests/test_static.py` checks that.
+
+What did not change: the pipeline order, `status.json` and its stage names, the draft → approved lifecycle, the content-hash check and the retry limit.
+
+Where later sections of this document say "Manager" or point at `flok-manager.md` §3 or §4 (sections 6, 7, 8 and 10), read "the `/flok` orchestrator" and `commands/flok.md` §3 and §4. Background and the Claude Code findings behind this are in `docs/orchestrator.md`.
+
 ## 6. Context & State System
 
 ### 6.1 Folder structure

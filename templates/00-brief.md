@@ -7,14 +7,14 @@
 
 > {{VERBATIM_DEVELOPER_REQUEST}}
 
-## Manager's clarifying questions
+## Orchestrator's clarifying questions
 
 <!--
-List any questions the Manager asked before handing off to the Product Manager,
+List any questions the orchestrator asked before handing off to the Product Manager,
 and the developer's answers. Leave as "None — request was unambiguous enough to
 proceed." if no clarification round was needed.
 -->
 
 ## Scope notes
 
-<!-- Anything the Manager inferred or constrained (e.g. "single repo, no infra changes") -->
+<!-- Anything the orchestrator inferred or constrained (e.g. "single repo, no infra changes") -->

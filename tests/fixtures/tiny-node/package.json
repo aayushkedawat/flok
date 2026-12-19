@@ -1,0 +1,10 @@
+{
+  "name": "tiny-node",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Minimal fixture project for flok smoke tests.",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test"
+  }
+}

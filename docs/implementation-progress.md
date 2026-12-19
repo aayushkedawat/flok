@@ -2,7 +2,7 @@
 
 ## F2: stack profiles, orchestrator-run checks and guard hooks
 
-Status: **COMPLETED** on branch `flok-f2`, 19 Dec 2026. Not pushed, no PR yet. Spec: `docs/milestones/F2.md`.
+Status: **COMPLETED** on branch `flok-f2`, 19 Dec 2026. PR #2 open against `main`, not merged. Spec: `docs/milestones/F2.md`.
 
 ### Done when
 
@@ -10,7 +10,7 @@ Status: **COMPLETED** on branch `flok-f2`, 19 Dec 2026. Not pushed, no PR yet. S
 | --- | --- | --- |
 | A deliberately broken coder output is caught by the build check, not by an agent | Pass | Smoke run below: the main session ran `scripts/run_checks.py`, wave 1 build `failed` with exit code 1, the coder was dispatched again with the SyntaxError, wave 2 passed. Unit: `tests/test_checks.py` |
 | `git push origin main` from inside a flok run is blocked by the hook | Pass | Smoke run, part 2: the call was refused by `hooks/guard.py` and the remote's `main` did not move. Unit: 31 cases in `tests/test_guard.py` |
-| All unit tests pass in CI from a fresh clone | **Local only so far** | 45 tests pass locally. `.github/workflows/tests.yml` is added but has never run, because the branch is not pushed. The suite needs only Python 3 and git |
+| All unit tests pass in CI from a fresh clone | Pass | 45 tests pass on GitHub Actions for PR #2, on Python 3.9 (ubuntu-24.04) and the current Python (ubuntu-latest), and locally. See "CI" below |
 | README explains profiles and the hook, and this file has the F2 entry | Done | `README.md` ("Stack profiles and checks", "The guard hook", "Gate events"), `profiles/README.md`; checked by three tests |
 
 ### Tests first
@@ -39,6 +39,15 @@ OK
 `python3 contracts/check_contracts.py` reports all 11 examples `ok`; `contracts/` is untouched.
 
 **One acceptance test was changed, with approval, on 19 Dec 2026.** `test_without_the_agentkit_folder_nothing_is_written` asserted that the temp `HOME` was empty after `hooks/events.py` ran. On macOS, `/usr/bin/python3` creates `~/Library/Caches/com.apple.python` at start-up, before any script code runs (a bare `python3 -c pass` does the same), so the assertion could not pass whatever `events.py` did. The assertion now ignores the one entry named `Library`. The check that `.agentkit` is not created is unchanged. `tests/test_static.py` and `tests/smoke.sh` were not edited.
+
+### CI
+
+| Run | Result | What it showed |
+| --- | --- | --- |
+| 1 (4e11696) | **Fail** | No test ran. The workflow pinned Python 3.9 on `ubuntu-latest`, which is Ubuntu 26.04 and has no 3.9 build for `actions/setup-python` |
+| 2 (workflow fix) | Pass | Two jobs: Python 3.9 on `ubuntu-24.04` (macOS still ships 3.9, and the hook runs on the developer's own `python3`) and the current Python on `ubuntu-latest`. Each ran 45 tests, OK, and the contracts checker |
+
+Only `.github/workflows/tests.yml` changed between the two runs. No test and no code was edited.
 
 ### Smoke test
 
@@ -110,8 +119,8 @@ Sources: code.claude.com/docs/en/hooks and code.claude.com/docs/en/plugins-refer
 
 ### Not done, and limits
 
-- **CI has not run.** Push the branch to get the first run.
-- **Not pushed, no PR, not merged.** Those are yours.
+- **Not merged.** That is yours.
+- **The 3.9 job is pinned to `ubuntu-24.04`.** When GitHub retires that image the job needs another home, or 3.9 is dropped.
 - **Gate events are untested in a live run.** `tests/test_events.py` covers the script; the smoke test starts after both approvals, so no session has yet called `events.py`. It also depends on the orchestrator making the call.
 - **`/flok-init`'s confirm-or-edit step is untested live.** The smoke test writes `.flok/profile.json` from `detect_profile.py` directly.
 - **The default commands for flutter, nestjs and python were not run** against real projects (`flutter build bundle`, `ruff`, `pytest`). Only the node profile ran, on `tiny-node`.

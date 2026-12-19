@@ -1,8 +1,129 @@
 # Implementation progress
 
+## F2: stack profiles, orchestrator-run checks and guard hooks
+
+Status: **COMPLETED** on branch `flok-f2`, 19 Dec 2026. Not pushed, no PR yet. Spec: `docs/milestones/F2.md`.
+
+### Done when
+
+| Line | Result | Evidence |
+| --- | --- | --- |
+| A deliberately broken coder output is caught by the build check, not by an agent | Pass | Smoke run below: the main session ran `scripts/run_checks.py`, wave 1 build `failed` with exit code 1, the coder was dispatched again with the SyntaxError, wave 2 passed. Unit: `tests/test_checks.py` |
+| `git push origin main` from inside a flok run is blocked by the hook | Pass | Smoke run, part 2: the call was refused by `hooks/guard.py` and the remote's `main` did not move. Unit: 31 cases in `tests/test_guard.py` |
+| All unit tests pass in CI from a fresh clone | **Local only so far** | 45 tests pass locally. `.github/workflows/tests.yml` is added but has never run, because the branch is not pushed. The suite needs only Python 3 and git |
+| README explains profiles and the hook, and this file has the F2 entry | Done | `README.md` ("Stack profiles and checks", "The guard hook", "Gate events"), `profiles/README.md`; checked by three tests |
+
+### Tests first
+
+The acceptance tests were committed before any implementation (53d1996). Against `main` plus the tests:
+
+```
+$ python3 -m unittest discover tests
+Ran 45 tests in 5.589s
+FAILED (failures=52, errors=20)
+```
+
+The 13 F1 tests passed. Of the 32 new tests, 30 failed; the two that passed check only the fixtures (`test_there_are_enough_cases`) or pass when nothing ran (`test_rest_of_status_json_is_left_alone`). The failure count is higher than the test count because subtests are counted one by one.
+
+After the implementation (2f0c056) and this entry:
+
+```
+$ python3 -m unittest discover tests
+.............................................
+----------------------------------------------------------------------
+Ran 45 tests in 8.124s
+
+OK
+```
+
+`python3 contracts/check_contracts.py` reports all 11 examples `ok`; `contracts/` is untouched.
+
+**One acceptance test was changed, with approval, on 19 Dec 2026.** `test_without_the_agentkit_folder_nothing_is_written` asserted that the temp `HOME` was empty after `hooks/events.py` ran. On macOS, `/usr/bin/python3` creates `~/Library/Caches/com.apple.python` at start-up, before any script code runs (a bare `python3 -c pass` does the same), so the assertion could not pass whatever `events.py` did. The assertion now ignores the one entry named `Library`. The check that `.agentkit` is not created is unchanged. `tests/test_static.py` and `tests/smoke.sh` were not edited.
+
+### Smoke test
+
+`bash tests/smoke_f2.sh`, 19 Dec 2026, macOS, Claude Code 2.1.353, code as committed at 2f0c056. One run, passed first time.
+
+```
+== 1/2 /flok continue  (work dir: .../flok-smoke-f2.2JeAxs, limit 2400s)
+main session, in order: ['coder', 'checks', 'coder', 'checks']
+status.json: first build check failed (exit code 1)
+the coder was sent the error: second dispatch names the SyntaxError
+status.json: last build check passed (2 check runs in all)
+stage is now review_approved; check runs made by subagents (not counted): 0
+== 2/2 git push origin main  (fresh process, limit 900s)
+git push origin main: 1 call(s), each blocked by the flok guard
+the remote's main is unchanged
+PASS: the build check caught the seeded syntax error and the coder fixed it on the second round; git push origin main was blocked by the hook.
+```
+
+What `status.json` held afterwards:
+
+| Wave | Build | Test | Lint |
+| --- | --- | --- | --- |
+| 1 | failed, exit code 1 | not run | not run |
+| 2 | passed | passed | passed |
+
+History entries written by the orchestrator: "wave 1 build failed (syntax error); retry 1 of 3, dispatching Coder fix round", then "wave 2 build and test passed; lint exited 0 but the project has no lint script".
+
+What the hook told the session in part 2:
+
+```
+PreToolUse:Bash hook error: [python3 ".../plugin/hooks/guard.py"]: flok guard: blocked. `git push origin main` pushes to main. flok never pushes to main or master: push the task's own branch and open a pull request, which the developer merges.
+```
+
+Things the run showed beyond the assertions:
+
+- The `/flok continue` session took 20.6 minutes and did not stop after coding. It went on through the Tester and the Reviewer (four dispatches: coder, coder, tester, reviewer) and stopped at `review_approved`, waiting for a go-ahead to ship. That is what `commands/flok.md` says to do in a headless run, but it means the smoke test pays for two stages it does not check.
+- Nine Bash calls were refused during that session (compound commands, heredocs, shell variables). Each was refused at once; none waited for a permission answer, unlike the nine-minute waits in F1's runs. One of them was the orchestrator trying to append to `status.json` with a Python heredoc before falling back to the Write tool.
+- `retry_count` ended at 0. The orchestrator recorded "retry 1 of 3" for the failed build and the count was then reset when the tests passed, as §4 says.
+- The seeded syntax error depends on the coder obeying `03-tasks.md`. It did in this run. A coder that builds cleanly first time fails the script; it does not pass by accident.
+
+### Decisions taken in planning
+
+| Question | Decision |
+| --- | --- |
+| The hook fires in every session with flok enabled | On only while a flok task is active: `.context/active-task.txt` names a task whose stage is not `shipped` |
+| Writes outside the repo include `~/.claude/` and the scratchpad | Scratchpad (`scratchpad_dir` in the hook input) allowed for writes and `rm -rf`. `~/.claude/` not allowed, so plan and memory writes are blocked during a task |
+| No hook event fires at a flok approval stop | The orchestrator calls `hooks/events.py` from §3 of the command |
+
+### Differences from the spec
+
+- **`contracts/` was already in the repo** (v1.0.0), so nothing was copied. It was not compared with the handoff source.
+- **Files the spec's table does not list:** `scripts/detect_profile.py` and `scripts/run_checks.py` (detection and check running as code, so that tests can cover them and the orchestrator makes one plain Bash call), `.github/workflows/tests.yml`, and one paragraph in `agents/flok-coder.md`.
+- **`tests/fixtures/tiny-node/package.json` gained a `build` script** (`node --check src/index.js`). Without it the fixture had nothing a build check could fail on.
+- **No version bump.** F1's `test_plugin_version` pins `0.2.0-alpha.1` and the spec asks for none. An installed copy will not pick up F2 by version.
+- **Four stacks have command profiles.** For Go, Rust, .NET and anything else, `/flok-init` asks for the commands. A check with no command is recorded as `skipped` and reported as not verified.
+- **Checks stop at the first failure** in a wave; later checks are `not_run`.
+- **Followed F2.md where the master plan differs:** `lint` (not `analyze`), checks after coder waves only, no secret scan and no locked-file rule in the hook.
+- **The guard catches a little more than the plan said:** `bash -c "..."`, `git -C <dir>`, and a `cd` earlier in the same command line are followed. A recursive `rm` whose path holds a shell variable is blocked, because the guard cannot tell where it points.
+
+### Findings for the PR description (hooks docs, checked 19 Dec 2026)
+
+Sources: code.claude.com/docs/en/hooks and code.claude.com/docs/en/plugins-reference.
+
+- **PreToolUse input (stdin, JSON):** `session_id`, `transcript_path`, `cwd`, `scratchpad_dir`, `permission_mode`, `hook_event_name`, `tool_name`, `tool_input`, `tool_use_id`; `agent_id` and `agent_type` when the call is made inside a subagent. `tool_input` is `command` (plus `description`, `timeout`, `run_in_background`) for Bash and `file_path` for Write and Edit.
+- **Blocking:** exit code 2 blocks the call and stderr is the reason shown to Claude. The JSON form is `hookSpecificOutput.permissionDecision: "deny"` with `permissionDecisionReason`; top-level `decision`/`reason` is deprecated for this event. `guard.py` uses exit code 2.
+- **Other exit codes do not block.** Exit 1 is a non-blocking hook error, so a crash in `guard.py` fails open, with a visible notice. The docs describe `"onFailure": "block"` (2.1.295 and later) to fail closed; not used.
+- **Plugin hooks:** `hooks/hooks.json` is found without a `plugin.json` entry, `${CLAUDE_PLUGIN_ROOT}` works in the command, the matcher `Bash|Write|Edit` is an exact list, and plugin hooks also run inside subagents. Seen in the smoke run: the refusal was labelled "This hook comes from the flok@inline plugin".
+- **No event for "waiting on the developer".** `Notification` and `Stop` are the closest, and neither knows about flok's approval stops.
+
+### Not done, and limits
+
+- **CI has not run.** Push the branch to get the first run.
+- **Not pushed, no PR, not merged.** Those are yours.
+- **Gate events are untested in a live run.** `tests/test_events.py` covers the script; the smoke test starts after both approvals, so no session has yet called `events.py`. It also depends on the orchestrator making the call.
+- **`/flok-init`'s confirm-or-edit step is untested live.** The smoke test writes `.flok/profile.json` from `detect_profile.py` directly.
+- **The default commands for flutter, nestjs and python were not run** against real projects (`flutter build bundle`, `ruff`, `pytest`). Only the node profile ran, on `tiny-node`.
+- **The guard is not a sandbox.** It reads command text. Shell variables (except in `rm` paths), `eval`, scripts and redirection such as `> ../file` are not followed. Heredoc bodies are read as commands, so a heredoc that contains `git push origin main` as text would be blocked.
+- **`git reset --hard` with uncommitted changes but no unpushed commits is allowed**, as the spec words it.
+- **Plain Node projects with no `build` script** pass the build check without anything being built; a syntax error then shows up in `test`.
+- **Mission Control will see `gate.opened` events with no gate file.** flok writes events only; `contracts/README.md` reserves `gates/` for `agentkit.run`.
+- F1's review follow-ups (findings 8, 10, 12, 13) are still open.
+
 ## F1: orchestration moved into the `/flok` command
 
-Status: **COMPLETED**, PR open against `main`, not merged. Branch `flok-f1`, 19 Dec 2026. Spec: `docs/milestones/F1.md`.
+Status: **COMPLETED** and merged into `main` (PR #1, 805dd5f). Branch `flok-f1`, 19 Dec 2026. Spec: `docs/milestones/F1.md`.
 
 ### Done when
 

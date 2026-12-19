@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aayou.sh/contracts/1.0/config.schema.json",
   "title": "agentkit config",
-  "description": "~/.agentkit/config.json. Settings every system reads.",
+  "description": "~/.agentkit/config.json. Settings every system reads. The limits here are per month. The limit for one run is not in config: the caller passes it, and for a pack it is limits.maxCostUsd in agentpack.json.",
   "type": "object",
   "properties": {
     "v": {
@@ -55,6 +55,11 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "max_window_opus_calls": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Opus calls allowed in one 5-hour Max window when Claude Code gives no usage reading"
         },
         "pins": {
           "type": "object",
@@ -114,7 +119,7 @@
             "type": "integer",
             "minimum": 1
           },
-          "description": "Per metric, e.g. long_videos 5, store_impressions 1000, search_days 28"
+          "description": "Per metric, e.g. long_videos 5, store_impressions 1000, search_days 28. launch has no default: launch lessons do not move on outcome evidence until it is set"
         }
       }
     },

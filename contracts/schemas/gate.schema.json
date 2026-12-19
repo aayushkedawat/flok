@@ -43,8 +43,10 @@
         "delete",
         "deploy",
         "send",
-        "approve_draft"
-      ]
+        "approve_draft",
+        "job_error"
+      ],
+      "description": "job_error: a job in needs_you or dead_letter. Approved means re-queue it, rejected means cancel it. Needs job_id"
     },
     "title": {
       "type": "string",
@@ -57,6 +59,11 @@
     "payload_ref": {
       "type": "string",
       "description": "Path or URL of what is being approved (diff, package, draft)"
+    },
+    "payload_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "sha256 of the bytes of the file at payload_ref when the gate opened. Needs payload_ref, and it never changes: a changed payload means this gate is withdrawn and a new one opens under a new id. payload_ref is then an absolute path, or in a pack's own folder a path relative to the folder that holds its gates. The approver checks the hash when deciding and whoever acts checks it again before acting. Left out when payload_ref is a URL"
     },
     "job_id": {
       "type": "string",
@@ -134,6 +141,35 @@
           "decided_by",
           "decided_at",
           "via"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "job_error"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "job_id"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "payload_hash"
+        ]
+      },
+      "then": {
+        "required": [
+          "payload_ref"
         ]
       }
     }

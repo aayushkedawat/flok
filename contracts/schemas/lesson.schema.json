@@ -148,6 +148,11 @@
           "metric": {
             "type": "string"
           },
+          "sample": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Sample size behind a metric, experiment or contradiction, so a reader can see why delta is 0"
+          },
           "delta": {
             "type": "number",
             "minimum": -1,

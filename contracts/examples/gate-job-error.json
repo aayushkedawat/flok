@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "id": "gate-job-20261219-0007-a2",
+  "system": "thousand-turns",
+  "kind": "job_error",
+  "title": "job-20261219-0007 needs you: bad_output",
+  "job_id": "job-20261219-0007",
+  "created_at": "2026-12-19T01:20:00+05:30",
+  "status": "pending",
+  "never_auto": true,
+  "summary": "Step render stopped with bad_output after 2 attempts. Approve to queue it again, reject to cancel it."
+}

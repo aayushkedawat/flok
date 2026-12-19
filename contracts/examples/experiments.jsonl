@@ -1,0 +1,1 @@
+{"v": 1, "id": "exp-20261219-01", "system": "aso", "at": "2026-12-19T10:00:00+05:30", "target": "glancio", "hypothesis": "A shorter subtitle lifts conversion", "variant": "subtitle-b", "metric": "conversion", "threshold": 0.02, "min_sample": 1000, "window": "28d", "result": {"won": true, "sample": 1400, "value": 0.031, "at": "2027-01-16T10:00:00+05:30"}}

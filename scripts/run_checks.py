@@ -51,8 +51,14 @@ Exit codes:
 
 On SIGTERM or SIGINT the runner kills the command it started (the whole
 process group), records the wave as interrupted and stops.
+
+Whether a wave's runner is still alive is read from a lock, not from its pid:
+the runner holds a lock on checks/wave-<n>-runner.lock for as long as it
+lives, and the system drops it when the runner ends, however it ends. A pid
+can belong to another process after a reboot.
 """
 import argparse
+import fcntl
 import json
 import os
 import signal
@@ -113,7 +119,8 @@ def read_json(path, what):
 
 
 def read_checks(status, status_path):
-    """The `checks` list, or exit code 4 if a wave in it cannot be numbered."""
+    """The `checks` list, or exit code 4 if a record in it has no usable wave
+    number or lacks one of its build, test and lint entries."""
     checks = status.get("checks")
     if checks is None:
         return []
@@ -129,6 +136,12 @@ def read_checks(status, status_path):
                     index, record.get("wave"))
             elif record["wave"] < 1:
                 problem = "checks[%d] has wave %d" % (index, record["wave"])
+            else:
+                for name in CHECKS:
+                    entry = record.get(name)
+                    if not isinstance(entry, dict) or not isinstance(entry.get("status"), str):
+                        problem = "checks[%d] has no `%s` check with a `status`" % (index, name)
+                        break
             if problem:
                 break
     if problem:
@@ -176,6 +189,26 @@ def alive(pid):
     except OSError:
         return False
     return True
+
+
+def lock_path(task_dir, wave):
+    return task_dir / "checks" / ("wave-%d-runner.lock" % wave)
+
+
+def runner_alive(task_dir, wave):
+    """True while the wave's runner lives: it holds the lock on its lock file
+    from before the record is written until the process ends."""
+    try:
+        handle = open(lock_path(task_dir, wave), "rb")
+    except OSError:
+        return False
+    with handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(handle, fcntl.LOCK_UN)
+    return False
 
 
 def mark_interrupted(record):
@@ -335,7 +368,7 @@ def start(project, task_dir, max_wait):
     for record in checks:
         if record.get("state") != "running":
             continue
-        if alive(record.get("pid")):
+        if runner_alive(task_dir, record["wave"]):
             print(
                 "flok checks, wave %d: still running from an earlier call. This is not a "
                 "result, and no new wave was started. Run the same command with --wait "
@@ -358,7 +391,11 @@ def start(project, task_dir, max_wait):
 
     log_dir = task_dir / "checks"
     log_dir.mkdir(exist_ok=True)
-    with open(log_dir / ("wave-%d-runner.log" % wave), "wb") as runner_log:
+    # The lock is taken here and handed to the runner as an open file, so it
+    # is held from before the record exists until the runner ends.
+    with open(lock_path(task_dir, wave), "wb") as lock, \
+            open(log_dir / ("wave-%d-runner.log" % wave), "wb") as runner_log:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         proc = subprocess.Popen(
             [
                 sys.executable, str(Path(__file__).resolve()),
@@ -369,6 +406,7 @@ def start(project, task_dir, max_wait):
             stdout=runner_log,
             stderr=subprocess.STDOUT,
             start_new_session=True,
+            pass_fds=(lock.fileno(),),
         )
     try:
         record["pid"] = proc.pid
@@ -408,7 +446,7 @@ def follow(task_dir, status_path, wave, max_wait, proc):
                 except subprocess.TimeoutExpired:
                     gone = False
             else:
-                gone = not alive(record.get("pid"))
+                gone = not runner_alive(task_dir, wave)
                 if not gone:
                     time.sleep(POLL)
             record = find_record(status_path, wave)
@@ -428,7 +466,7 @@ def follow(task_dir, status_path, wave, max_wait, proc):
                 return EXIT_RUNNING
     except Interrupted:
         ignore_signals()
-        return stop_runner(status_path, wave, proc)
+        return stop_runner(task_dir, status_path, wave, proc)
 
     if record is None:
         raise Stop(EXIT_CANNOT_RUN, "the record for wave %d is gone from %s" % (wave, status_path))
@@ -442,10 +480,15 @@ def follow(task_dir, status_path, wave, max_wait, proc):
     return report(record, task_dir)
 
 
-def stop_runner(status_path, wave, proc):
+def stop_runner(task_dir, status_path, wave, proc):
     """We were told to stop: stop the runner, which kills its command."""
     record = find_record(status_path, wave)
-    pid = proc.pid if proc is not None else (record or {}).get("pid")
+    if proc is not None:
+        pid = proc.pid
+    elif runner_alive(task_dir, wave):
+        pid = (record or {}).get("pid")
+    else:
+        pid = None  # the runner is gone; the pid may now be another process
     if alive(pid):
         try:
             os.kill(pid, signal.SIGTERM)
@@ -471,7 +514,10 @@ def stop_runner(status_path, wave, proc):
 
 
 def tail(log_path):
-    text = log_path.read_text(encoding="utf-8", errors="replace")
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError as error:
+        return "(the log could not be read: %s)" % error
     lines = text.splitlines()[-TAIL_LINES:]
     return "\n".join(lines)[-TAIL_CHARS:]
 
@@ -484,7 +530,7 @@ def report(record, task_dir):
         entry = record[name]
         text = "%s %s" % (name, str(entry["status"]).upper().replace("_", " "))
         if entry["status"] == "failed":
-            text += " (exit code %s)" % entry["exit_code"]
+            text += " (exit code %s)" % entry.get("exit_code")
         if entry["status"] in ("failed", "timeout"):
             broken = True
         parts.append(text)
@@ -492,11 +538,13 @@ def report(record, task_dir):
     for name in CHECKS:
         entry = record[name]
         if entry["status"] in ("failed", "timeout"):
-            log_path = task_dir / entry["log"]
+            log = entry.get("log")
+            log_path = task_dir / log if isinstance(log, str) and log else None
             print("")
-            print("--- %s: `%s` %s. Full output: %s" % (name, entry["command"], entry["status"], log_path))
+            print("--- %s: `%s` %s. Full output: %s" % (
+                name, entry.get("command"), entry["status"], log_path or "not recorded"))
             print("--- last lines:")
-            print(tail(log_path))
+            print(tail(log_path) if log_path else "(no log is recorded for this check)")
     skipped = [
         "%s (%s)" % (name, record[name].get("reason") or "no command in .flok/profile.json")
         for name in CHECKS

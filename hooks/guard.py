@@ -25,7 +25,8 @@ It reads the command text the way a shell would split it: `#` comments and
 heredoc bodies are not commands (a heredoc or here-string fed to a shell is),
 redirections are not arguments, and a command is still seen behind `sudo`,
 `env`, `timeout`, `xargs` and the like, inside backticks or `$( )`, and after
-`bash -c`.
+`bash -c`. A quote inside `"$( )"` does not end the outer quote, `$'...'` is
+read with its escapes, and `<<` inside `(( ))` is a shift, not a heredoc.
 
 This is a guard rail against mistakes, not a sandbox. Shell variables, `eval`,
 scripts, a command substitution inside double quotes and where a redirection
@@ -152,6 +153,15 @@ def read_word(text, i):
                 end = n
             out.append(text[i + 1:end])
             seen, i = True, end + 1
+        elif text.startswith("$'", i):
+            # $'...': a backslash escapes the next character, an apostrophe too.
+            seen, i = True, i + 2
+            while i < n and text[i] != "'":
+                if text[i] == "\\" and i + 1 < n:
+                    i += 1
+                out.append(text[i])
+                i += 1
+            i += 1
         elif ch == '"':
             seen, i = True, i + 1
             while i < n and text[i] != '"':
@@ -159,6 +169,19 @@ def read_word(text, i):
                     i += 1
                     if text[i] != "\n":
                         out.append(text[i])
+                elif text.startswith("$(", i):
+                    # A command substitution has its own quoting: a quote
+                    # inside it does not end this one. Its text is kept as
+                    # part of the word and is not followed.
+                    try:
+                        end = skip_substitution(text, i)
+                    except RecursionError:
+                        end = -1  # nested too deep to follow: read it as before
+                    if end > i:
+                        out.append(text[i:end])
+                        i = end
+                        continue
+                    out.append(text[i])
                 else:
                     out.append(text[i])
                 i += 1
@@ -182,6 +205,99 @@ def skip_blanks(text, i):
     return i
 
 
+def read_heredoc_bodies(text, i, pending):
+    """text[i] is the first character after the line that opened the heredocs
+    in `pending`, a list of (delimiter, strip_tabs). Returns (bodies, index
+    after the last delimiter line): the bodies in order, each up to its
+    delimiter."""
+    bodies, n = [], len(text)
+    for delimiter, strip_tabs in pending:
+        lines = []
+        while i < n:
+            end = text.find("\n", i)
+            if end < 0:
+                end = n
+            line = text[i:end]
+            i = min(end + 1, n)
+            if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                break
+            lines.append(line)
+        bodies.append("\n".join(lines))
+    return bodies, i
+
+
+def skip_double_quotes(text, i):
+    """text[i] is an opening double quote. Returns the index after the closing
+    one, or -1 if there is none."""
+    i, n = i + 1, len(text)
+    while i < n:
+        if text[i] == "\\":
+            i += 2
+        elif text[i] == '"':
+            return i + 1
+        elif text.startswith("$(", i):
+            i = skip_substitution(text, i)
+            if i < 0:
+                return -1  # it never closes, so neither does this quote
+        else:
+            i += 1
+    return -1
+
+
+def skip_substitution(text, i):
+    """text[i:i + 2] is `$(`. Returns the index after the `)` that closes it,
+    or -1 if nothing does. Quotes, comments, heredoc bodies and nested
+    parentheses inside it are stepped over, and `<<` inside `(( ))` is a
+    shift, not a heredoc."""
+    n = len(text)
+    parens, pending = [], []
+    j = i + 1
+    while j < n:
+        ch = text[j]
+        if ch == "\\":
+            j += 2
+        elif ch == "'":
+            j = text.find("'", j + 1) + 1
+            if j <= 0:
+                return -1
+        elif text.startswith("$'", j):
+            j += 2
+            while j < n and text[j] != "'":
+                j += 2 if text[j] == "\\" else 1
+            j += 1
+        elif ch == '"':
+            j = skip_double_quotes(text, j)
+            if j < 0:
+                return -1
+        elif ch == "(":
+            parens.append(text.startswith("((", j))
+            j += 1
+        elif ch == ")":
+            parens.pop()
+            j += 1
+            if not parens:
+                return j
+        elif ch == "#" and not any(parens) and text[j - 1] in " \t\n;|&(":
+            end = text.find("\n", j)
+            if end < 0:
+                return -1
+            j = end
+        elif ch == "\n" and pending:
+            _, j = read_heredoc_bodies(text, j + 1, pending)
+            pending = []
+        elif text.startswith("<<", j) and not text.startswith("<<<", j) and not any(parens):
+            j += 2
+            strip_tabs = j < n and text[j] == "-"
+            if strip_tabs:
+                j += 1
+            delimiter, j = read_word(text, skip_blanks(text, j))
+            if delimiter:
+                pending.append((delimiter, strip_tabs))
+        else:
+            j += 1
+    return -1
+
+
 def split_commands(text):
     """Split a shell command line into simple commands.
 
@@ -191,6 +307,9 @@ def split_commands(text):
     in `bodies`), and redirections with their targets.
     """
     commands, words, bodies, pending = [], [], [], []
+    # One entry per open parenthesis: True if it opened with `((`, which is
+    # arithmetic, where `<<` is a shift and not a heredoc.
+    parens = []
     i, n = 0, len(text)
 
     def end_command():
@@ -208,18 +327,9 @@ def split_commands(text):
             i += 1
             # The lines after this one are the bodies of the heredocs opened
             # on it, in order, each up to its delimiter.
-            for delimiter, strip_tabs, body in pending:
-                lines = []
-                while i < n:
-                    end = text.find("\n", i)
-                    if end < 0:
-                        end = n
-                    line = text[i:end]
-                    i = min(end + 1, n)
-                    if (line.lstrip("\t") if strip_tabs else line) == delimiter:
-                        break
-                    lines.append(line)
-                body.append("\n".join(lines))
+            found, i = read_heredoc_bodies(text, i, [p[:2] for p in pending])
+            for (_, _, body), lines in zip(pending, found):
+                body.append(lines)
             pending = []
         elif ch == "#":
             # Only reached at the start of a word: a comment, to the line's end.
@@ -232,8 +342,12 @@ def split_commands(text):
             i += 1  # `&>file`: the redirection is handled on the next turn
         elif ch in ";|&()`":
             end_command()
+            if ch == "(":
+                parens.append(text.startswith("((", i))
+            elif ch == ")" and parens:
+                parens.pop()
             i += 1
-        elif text.startswith("<<", i) and not text.startswith("<<<", i):
+        elif text.startswith("<<", i) and not text.startswith("<<<", i) and not any(parens):
             i += 2
             strip_tabs = i < n and text[i] == "-"
             if strip_tabs:

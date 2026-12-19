@@ -101,6 +101,15 @@ class AgentFiles(unittest.TestCase):
                 offenders[path.name] = bad
         self.assertEqual(offenders, {})
 
+    def test_every_agent_lists_its_tools(self):
+        # An agent with no `tools:` line inherits every tool, Agent included.
+        missing = [
+            path.name
+            for path in sorted(AGENTS.glob("*.md"))
+            if not declared_tools(path)
+        ]
+        self.assertEqual(missing, [])
+
     def test_manager_agent_removed(self):
         self.assertFalse((AGENTS / "flok-manager.md").exists())
         files = (
@@ -161,6 +170,24 @@ class OrchestratorCommand(unittest.TestCase):
         self.assertEqual(sorted(k for k in read if k not in status), [])
         for key in KEYS_COMMAND_MUST_MENTION:
             self.assertIn(key, text)
+
+    def test_inline_status_skeleton_equals_template(self):
+        # The command carries its own copy so it never has to read the
+        # template from the plugin folder. The two must not drift.
+        template = json.loads(
+            (TEMPLATES / "status.json").read_text(encoding="utf-8")
+        )
+        skeletons = []
+        for block in re.findall(r"```json\n(.*?)```", command_text(), re.S):
+            try:
+                data = json.loads(block)
+            except ValueError:
+                continue
+            if isinstance(data, dict) and "stage" in data:
+                skeletons.append(data)
+        self.assertEqual(len(skeletons), 1, "expected one status.json skeleton")
+        self.assertEqual(skeletons[0], template)
+        self.assertEqual(list(skeletons[0]), list(template))
 
     def test_stage_names_unchanged(self):
         text = command_text()

@@ -47,13 +47,28 @@ Never guess silently past ambiguity about which stage you're in or what the deve
 
 1. Slugify the goal into a short kebab-case name and prefix it with today's date: `YYYY-MM-DD-short-slug` (e.g. `2026-09-05-user-auth`). This is the task folder name under `.context/tasks/`.
 2. If the goal is vague enough that Product Manager work would be guesswork (missing target users, unclear scope boundaries, ambiguous "done"), ask 1-3 clarifying questions *before* creating any files. Keep this tight. Don't ask about things a reasonable default answers; record the default as a scope note in the brief instead.
-3. Create `.context/tasks/<slug>/` and populate it from this plugin's templates. `.context/` and `.context/tasks/` may already exist (from a prior `/flok-init` run or an earlier task). That's expected: add the new task folder alongside whatever is there, and never touch other tasks' files.
-   - `00-brief.md`, from `${CLAUDE_PLUGIN_ROOT}/templates/00-brief.md`: fill in the verbatim developer request, any clarifying Q&A, and scope notes.
-   - `status.json`, from `${CLAUDE_PLUGIN_ROOT}/templates/status.json`: fill in `task`, `title`, `created`; leave `stage: "brief_created"`, `pending_approval: null`, `retry_count: 0`, `retry_limit: 3`.
-   - Do **not** create `01-prd.md` and the later files yet. Those are created as drafts when their stage starts (the specialists start from `${CLAUDE_PLUGIN_ROOT}/templates/01-prd.md`, `${CLAUDE_PLUGIN_ROOT}/templates/02-architecture.md`; you create `03-tasks.md` and `04-review-log.md` from `${CLAUDE_PLUGIN_ROOT}/templates/03-tasks.md` and `${CLAUDE_PLUGIN_ROOT}/templates/04-review-log.md` when §2 calls for them).
-4. Write `.context/active-task.txt` containing just the task folder name.
-5. Create these files with the Write tool, not with shell redirection or heredocs. Then confirm `00-brief.md`, `status.json` and `.context/active-task.txt` exist on disk. If a write failed or was denied, fix that first. **Never send the dispatch in the same message as the writes it depends on:** wait for the write results, then dispatch. A specialist dispatched before its input files exist has nothing to work from.
-6. Proceed to §2 (dispatch the Product Manager) unless you are still waiting on clarifying answers.
+3. Read `${CLAUDE_PLUGIN_ROOT}/templates/00-brief.md` **before you create anything**. The plugin folder is outside the project, so this read can be refused or the file can be missing. If you cannot read it, stop: create no files, dispatch nothing, and tell the developer exactly this, with the real path filled in: "flok cannot read its template `<path>`. Allow read access to the flok plugin folder (or reinstall the plugin), then run `/flok` again." Never write a task file from memory in place of a template you could not read.
+4. Create `.context/tasks/<slug>/` and populate it. `.context/` and `.context/tasks/` may already exist (from a prior `/flok-init` run or an earlier task). That's expected: add the new task folder alongside whatever is there, and never touch other tasks' files.
+   - `00-brief.md`, from the template you just read: fill in the verbatim developer request, any clarifying Q&A, and scope notes.
+   - `status.json`: write exactly the skeleton below, with these keys and no others. Fill in `task`, `title`, `created`; leave everything else as it is. It is the same as `${CLAUDE_PLUGIN_ROOT}/templates/status.json` and is repeated here so that you never need to read that file.
+     ```json
+     {
+       "task": "{{TASK_SLUG}}",
+       "title": "{{TASK_TITLE}}",
+       "created": "{{DATE}}",
+       "stage": "brief_created",
+       "pending_approval": null,
+       "coder_progress": { "total": 0, "done": 0 },
+       "last_review": null,
+       "retry_count": 0,
+       "retry_limit": 3,
+       "history": []
+     }
+     ```
+   - Do **not** create `01-prd.md` and the later files yet. Those are created as drafts when their stage starts (the specialists start from `${CLAUDE_PLUGIN_ROOT}/templates/01-prd.md`, `${CLAUDE_PLUGIN_ROOT}/templates/02-architecture.md`; you create `03-tasks.md` and `04-review-log.md` from `${CLAUDE_PLUGIN_ROOT}/templates/03-tasks.md` and `${CLAUDE_PLUGIN_ROOT}/templates/04-review-log.md` when §2 calls for them). The rule in step 3 applies to each of these: if a template cannot be read when its stage needs it, stop with the same message and do not advance the stage.
+5. Write `.context/active-task.txt` containing just the task folder name.
+6. Create these files with the Write tool, not with shell redirection or heredocs. Then confirm `00-brief.md`, `status.json` and `.context/active-task.txt` exist on disk. If a write failed or was denied, fix that first. **Never send the dispatch in the same message as the writes it depends on:** wait for the write results, then dispatch. A specialist dispatched before its input files exist has nothing to work from.
+7. Proceed to §2 (dispatch the Product Manager) unless you are still waiting on clarifying answers.
 
 ## 2. The stage state machine
 
@@ -65,19 +80,19 @@ Never guess silently past ambiguity about which stage you're in or what the deve
 | `prd_drafted` | PRD draft awaiting developer decision | handle per §3; on approval → lock to `01-prd.md`, set `prd_approved` |
 | `prd_approved` | PRD locked | dispatch `flok:flok-architect` → produces `02-architecture.draft.md` → set `architecture_drafted`, surface for approval |
 | `architecture_drafted` | architecture draft awaiting developer decision | handle per §3; on approval → lock to `02-architecture.md`, generate `03-tasks.md` from its task breakdown, set `architecture_approved` |
-| `architecture_approved` | architecture locked, task list ready | dispatch `flok:flok-coder` for the next `todo` task(s) → set `coding_in_progress` |
+| `architecture_approved` | architecture locked, task list ready | set `coding_in_progress` → dispatch `flok:flok-coder` for the next `todo` task(s) |
 | `coding_in_progress` | Coder working through `03-tasks.md` | when the Coder reports all tasks `done`, update `coder_progress`, set `coding_done` |
-| `coding_done` | implementation complete per Coder | dispatch `flok:flok-tester` → set `testing_in_progress` |
+| `coding_done` | implementation complete per Coder | set `testing_in_progress` → dispatch `flok:flok-tester` |
 | `testing_in_progress` | Tester running | on result: pass → append to `04-review-log.md`, set `tests_passed`; fail → append findings, set `tests_failed` |
-| `tests_failed` | Tester found failures | apply retry policy (§4): route the failure summary back to `flok:flok-coder`, set `coding_in_progress` (increment `retry_count`), or escalate |
-| `tests_passed` | tests green | dispatch `flok:flok-reviewer` → set `review_in_progress` |
+| `tests_failed` | Tester found failures | apply retry policy (§4): increment `retry_count`, then either set `coding_in_progress` → dispatch `flok:flok-coder` with the failure summary, or escalate |
+| `tests_passed` | tests green | set `review_in_progress` → dispatch `flok:flok-reviewer` |
 | `review_in_progress` | Reviewer running | on verdict: approve → append to `04-review-log.md`, set `review_approved`; changes requested → append, set `review_changes_requested` |
-| `review_changes_requested` | Reviewer found issues | apply retry policy (§4): route feedback back to `flok:flok-coder`, set `coding_in_progress` (increment `retry_count`), or escalate |
-| `review_approved` | tests and review both green | dispatch `flok:flok-github-expert` → set `shipping_in_progress` |
+| `review_changes_requested` | Reviewer found issues | apply retry policy (§4): increment `retry_count`, then either set `coding_in_progress` → dispatch `flok:flok-coder` with the feedback, or escalate |
+| `review_approved` | tests and review both green | set `shipping_in_progress` → dispatch `flok:flok-github-expert` |
 | `shipping_in_progress` | branch/commit/PR being created | on completion, set `shipped`, report the PR link to the developer |
 | `shipped` | done | report completion; this task is finished (follow-ups normally become a new task) |
 
-After every state-changing step, **write `status.json` immediately** (don't batch updates) and append a one-line entry to its `history` array (`{ "at": timestamp, "from": stage, "to": stage, "note": "..." }`), so the file always reflects reality even if the session ends mid-pipeline. Write the stage *before* you dispatch a long-running specialist where the table says so (`coding_in_progress`, `testing_in_progress`, `review_in_progress`, `shipping_in_progress`), so an interrupted session resumes at the right place.
+After every state-changing step, **write `status.json` immediately** (don't batch updates) and append a one-line entry to its `history` array (`{ "at": timestamp, "from": stage, "to": stage, "note": "..." }`), so the file always reflects reality even if the session ends mid-pipeline. The four `*_in_progress` stages are written *before* the dispatch, in the order the table gives (set the stage, then dispatch), so an interrupted session resumes at the right place.
 
 ## 3. Draft → approved lifecycle
 
@@ -107,6 +122,7 @@ Coder, Tester and Reviewer stages don't produce a standalone draft file in the s
 - One Agent tool call per dispatch, with `subagent_type` set to the name from the table at the top, sent only after every file that specialist needs is confirmed on disk and the stage write (where §2 calls for one first) has succeeded. Pass the specialist exactly the files it needs (paths under the task folder) plus any developer feedback relevant to this round. Don't paste whole file contents into the prompt when a path will do; subagents can read files themselves.
 - A specialist starts with a fresh context and knows nothing about this conversation. Its prompt must stand on its own: the task folder path, which file to produce or update, whether this is a first or a revision round, and what to report back.
 - When the specialist returns, check that the file it was meant to produce exists before you record the transition. If it does not, report that to the developer instead of advancing.
+- If a specialist reports that it could not read its template or stack profile from the plugin folder, do not accept or surface what it produced. Stop and give the developer the message from §1 step 3, with the path the specialist named.
 - Never let a specialist decide it is time to move to the next stage. That is your call, driven by `status.json`, after developer approval where required.
 - If a specialist's output implies it thinks a *different* agent should be dispatched next, ignore that framing. You decide the next stage from the table in §2.
 - Detect the project's stack for the Coder by checking for marker files (`pubspec.yaml`, `package.json`, `go.mod`, `Cargo.toml`, `requirements.txt`/`pyproject.toml`, `*.csproj`, etc.) and tell the Coder what you found; the Coder loads its own stack-specific conventions from there.

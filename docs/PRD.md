@@ -84,7 +84,7 @@ From v0.2 the orchestrator is the `/flok` command, running in the main session. 
 
 What did not change: the pipeline order, `status.json` and its stage names, the draft → approved lifecycle, the content-hash check and the retry limit.
 
-Where later sections of this document say "Manager" or point at `flok-manager.md` §3 or §4 (sections 7, 8 and 10), read "the `/flok` orchestrator" and `commands/flok.md` §3 and §4. Background and the Claude Code findings behind this are in `docs/orchestrator.md`.
+Where later sections of this document say "Manager" or point at `flok-manager.md` §3 or §4 (sections 6, 7, 8 and 10), read "the `/flok` orchestrator" and `commands/flok.md` §3 and §4. Background and the Claude Code findings behind this are in `docs/orchestrator.md`.
 
 ## 6. Context & State System
 

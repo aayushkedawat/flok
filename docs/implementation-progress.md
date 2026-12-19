@@ -137,6 +137,29 @@ Follow-ups from the review, not done:
 - The python profile's `ruff` is not installed by its `install` command.
 - Seen while fixing: `echo "$(git push origin main)"`, `cat <<EOF | bash`, `xargs rm -rf` with paths from stdin, `git push origin $B` and `git push origin Main` are still allowed; `find ... -delete` and `git clean` are outside the spec's list.
 
+### Recheck fixes (19 Dec 2026)
+
+An independent recheck of the review fixes, on the code at 308e38c, found both must-fix items fixed and five smaller things still wrong: three in the guard (the first one new with the review fixes) and two in the check runner. All five are fixed here and nothing else is changed.
+
+Tests first: `tests/test_guard_recheck.py`, `tests/fixtures/hook-inputs/cases-recheck.json` and `tests/test_checks_recheck.py` were committed before the fixes (2454044). Against the code at 308e38c: 77 tests, 18 failures, all in the two new test files. After the fixes (b9cd7eb): 77 tests, OK, locally (Python 3.9.6, macOS) and in CI on both Python versions. No existing test was edited.
+
+| Finding | Fix |
+| --- | --- |
+| Guard: `<<` inside `$(( ))` or `(( ))` was read as a heredoc, so `echo $((1<<3))` followed by `git push origin main` on the next line was allowed. The code before the review fixes blocked it | `hooks/guard.py` keeps track of open parentheses; inside `((` a `<<` is a shift. A real heredoc later on the same line is still a heredoc |
+| Guard: a lone `"` in a heredoc inside `"$( )"` (the usual `git commit -m "$(cat <<'EOF' ...)"` form) ended the outer quote, so `&& git push --force origin feature` after it was allowed, and message text after the quote could be blocked as a command | A command substitution inside double quotes is stepped over as a whole, with its own quotes, comments, heredoc bodies and nested parentheses. Its text is still not followed (a listed limit) |
+| Guard: `$'fix: don\'t crash'` ended at the escaped apostrophe and the next one hid the rest of the line | `$'...'` is read with its backslash escapes |
+| Checks: a `running` record counted as still running whenever its pid was in use, so after a reboot or a killed runner both a new run and `--wait` could return exit code 3 for ever | The runner holds a lock on `checks/wave-<n>-runner.lock` from before the record is written until it ends; "alive" is read from that lock, not from the pid. A stale record is marked `interrupted` (exit code 5, or a new wave on a new run), and the process that now has the pid is never signalled |
+| Checks: `--wait` on a record with no `build`, `test` or `lint` entry ended in a traceback and exit code 1, which the orchestrator reads as a failed check | Such a record is malformed: exit code 4 with a message naming the entry, for a new run and for `--wait`, `status.json` untouched. A failed check with no log is reported without a traceback |
+
+To know:
+
+- Each wave now leaves an empty `wave-<n>-runner.lock` next to its logs.
+- A `running` record written by the code before this fix has no lock file, so it is read as interrupted. Only this branch ever wrote such records.
+- A substitution that never closes, or one nested hundreds deep, is read as before the fix.
+- The smoke test was not run again: `commands/flok.md` is unchanged, and the exit codes it tells the orchestrator to act on mean what they did.
+
+Still not verified live: the exit-code-3 and `--wait` path, the interrupted path and the stale-record path. All are unit-tested only.
+
 ### Decisions taken in planning
 
 | Question | Decision |

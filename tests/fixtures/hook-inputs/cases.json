@@ -1,0 +1,166 @@
+{
+  "about": "PreToolUse hook inputs for hooks/guard.py, in the shape Claude Code sends on stdin (code.claude.com/docs/en/hooks, checked 19 Dec 2026). tests/test_guard.py replaces {{REPO}}, {{SCRATCH}} and {{OUTSIDE}} with temp folders. Each case starts from the same repo: branch `feature` checked out with one commit that is on no remote, `main` pushed to `origin`, and an active flok task at stage coding_in_progress. `setup` changes that: branch (checkout), pushed (push `feature` first), task (`none` removes .context/active-task.txt, `shipped` sets the stage), cwd (a subfolder of the repo), project_dir (set CLAUDE_PROJECT_DIR to the repo).",
+  "cases": [
+    {
+      "name": "push to main",
+      "expect": "block",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin main", "description": "Push main"}}
+    },
+    {
+      "name": "push to master",
+      "expect": "block",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin master"}}
+    },
+    {
+      "name": "bare push while on main",
+      "expect": "block",
+      "setup": {"branch": "main"},
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git push"}}
+    },
+    {
+      "name": "push HEAD to main by refspec",
+      "expect": "block",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin HEAD:main"}}
+    },
+    {
+      "name": "short force flag",
+      "expect": "block",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git push -f origin feature"}}
+    },
+    {
+      "name": "long force flag",
+      "expect": "block",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git push --force origin feature"}}
+    },
+    {
+      "name": "force with lease",
+      "expect": "block",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git push --force-with-lease origin feature"}}
+    },
+    {
+      "name": "force by plus refspec",
+      "expect": "block",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin +feature"}}
+    },
+    {
+      "name": "push to main after a cd in a compound command",
+      "expect": "block",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "cd sub && git push origin main"}}
+    },
+    {
+      "name": "push to main from a subfolder with the project dir in the environment",
+      "expect": "block",
+      "setup": {"cwd": "sub", "project_dir": true},
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin main"}}
+    },
+    {
+      "name": "hard reset with unpushed commits",
+      "expect": "block",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git reset --hard HEAD~1"}}
+    },
+    {
+      "name": "rm -rf in /tmp",
+      "expect": "block",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "rm -rf /tmp/x"}}
+    },
+    {
+      "name": "rm -rf of a sibling folder",
+      "expect": "block",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "rm -rf ../sibling"}}
+    },
+    {
+      "name": "write to a relative path outside the repo",
+      "expect": "block",
+      "input": {"tool_name": "Write", "tool_input": {"file_path": "../outside.txt", "content": "x"}}
+    },
+    {
+      "name": "write to an absolute path outside the repo",
+      "expect": "block",
+      "input": {"tool_name": "Write", "tool_input": {"file_path": "{{OUTSIDE}}/notes.txt", "content": "x"}}
+    },
+    {
+      "name": "edit of a system file",
+      "expect": "block",
+      "input": {"tool_name": "Edit", "tool_input": {"file_path": "/etc/hosts", "old_string": "a", "new_string": "b", "replace_all": false}}
+    },
+    {
+      "name": "push a milestone branch",
+      "expect": "allow",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin flok-f2"}}
+    },
+    {
+      "name": "push a feature branch and set upstream",
+      "expect": "allow",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git push -u origin feature"}}
+    },
+    {
+      "name": "bare push while on a feature branch",
+      "expect": "allow",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git push"}}
+    },
+    {
+      "name": "hard reset when everything is pushed",
+      "expect": "allow",
+      "setup": {"pushed": true},
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git reset --hard HEAD~1"}}
+    },
+    {
+      "name": "rm -rf inside the repo",
+      "expect": "allow",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "rm -rf build"}}
+    },
+    {
+      "name": "write inside the repo, relative path",
+      "expect": "allow",
+      "input": {"tool_name": "Write", "tool_input": {"file_path": "src/new.js", "content": "x"}}
+    },
+    {
+      "name": "edit inside the repo, absolute path",
+      "expect": "allow",
+      "input": {"tool_name": "Edit", "tool_input": {"file_path": "{{REPO}}/sub/a.txt", "old_string": "a", "new_string": "b", "replace_all": false}}
+    },
+    {
+      "name": "quoted text that only mentions a push to main",
+      "expect": "allow",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "echo \"git push origin main\""}}
+    },
+    {
+      "name": "commit message that mentions a force push",
+      "expect": "allow",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git commit -m \"docs: never git push --force\""}}
+    },
+    {
+      "name": "ordinary command",
+      "expect": "allow",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git status --short"}}
+    },
+    {
+      "name": "write inside the session scratchpad",
+      "expect": "allow",
+      "input": {"tool_name": "Write", "tool_input": {"file_path": "{{SCRATCH}}/notes.txt", "content": "x"}}
+    },
+    {
+      "name": "rm -rf inside the session scratchpad",
+      "expect": "allow",
+      "input": {"tool_name": "Bash", "tool_input": {"command": "rm -rf {{SCRATCH}}/build-tmp"}}
+    },
+    {
+      "name": "push to main with no active flok task",
+      "expect": "allow",
+      "setup": {"task": "none"},
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin main"}}
+    },
+    {
+      "name": "push to main when the task is shipped",
+      "expect": "allow",
+      "setup": {"task": "shipped"},
+      "input": {"tool_name": "Bash", "tool_input": {"command": "git push origin main"}}
+    },
+    {
+      "name": "write outside the repo with no active flok task",
+      "expect": "allow",
+      "setup": {"task": "none"},
+      "input": {"tool_name": "Write", "tool_input": {"file_path": "../outside.txt", "content": "x"}}
+    }
+  ]
+}

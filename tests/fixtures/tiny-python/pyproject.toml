@@ -1,0 +1,5 @@
+[project]
+name = "tiny-python"
+version = "0.0.1"
+description = "Minimal fixture project for flok profile detection."
+requires-python = ">=3.9"

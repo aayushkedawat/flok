@@ -1,0 +1,613 @@
+#!/usr/bin/env python3
+"""flok's guard: a PreToolUse hook for Bash, Write and Edit. Standard library only.
+
+Claude Code runs this before each of those tool calls, in the main session and
+inside subagents, with the call as JSON on stdin (`tool_name`, `tool_input`,
+`cwd`, `scratchpad_dir`, ...). Exit code 2 blocks the call and stderr is the
+reason Claude is shown. Exit code 0 lets the normal permission flow carry on.
+Any other exit code is a hook error that does not block, so a bug in here
+fails open and is visible.
+
+The guard is on only while a flok task is active in the project: the file
+.context/active-task.txt names a task folder that exists and whose
+status.json stage is not `shipped`. Otherwise it exits 0 at once.
+
+While it is on, it blocks:
+  - git push to main or master (by name, by refspec, a bare push from that
+    branch, --all, --mirror);
+  - any force push (-f, --force, --force-with-lease, +refspec);
+  - git reset --hard when HEAD has commits that are on no remote;
+  - a recursive rm of anything outside the repo;
+  - Write or Edit of a file outside the repo.
+The session's scratchpad folder counts as inside for rm and for writes.
+
+It reads the command text the way a shell would split it: `#` comments and
+heredoc bodies are not commands (a heredoc or here-string fed to a shell is),
+redirections are not arguments, and a command is still seen behind `sudo`,
+`env`, `timeout`, `xargs` and the like, inside backticks or `$( )`, and after
+`bash -c`. A quote inside `"$( )"` does not end the outer quote, `$'...'` is
+read with its escapes, and `<<` inside `(( ))` is a shift, not a heredoc.
+
+This is a guard rail against mistakes, not a sandbox. Shell variables, `eval`,
+scripts, a command substitution inside double quotes and where a redirection
+writes (`> ../file`) are not followed. An agent can also turn the guard off by
+ending the task (status.json or active-task.txt are inside the repo).
+agentkit.guard (milestone R2) replaces it.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+PROTECTED = ("main", "master")
+# Shell words that can stand in front of a command.
+KEYWORDS = ("!", "{", "then", "do", "else", "if", "elif", "while", "until")
+# Programs that run the command given after them, with their options that take
+# a value as the next word.
+WRAPPERS = {
+    "sudo": ("-u", "-g", "-p", "-C", "-D", "-h", "-R", "-T", "-U",
+             "--user", "--group", "--prompt", "--chdir", "--host"),
+    "doas": ("-u", "-C"),
+    "env": ("-u", "-C", "--unset", "--chdir"),
+    "timeout": ("-k", "-s", "--kill-after", "--signal"),
+    "xargs": ("-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a", "-J", "-R", "-S",
+              "--max-args", "--max-procs", "--max-lines", "--max-chars",
+              "--delimiter", "--arg-file"),
+    "nice": ("-n", "--adjustment"),
+    "ionice": ("-c", "-n", "-p"),
+    "time": ("-o", "-f", "--output", "--format"),
+    "stdbuf": ("-i", "-o", "-e"),
+    "caffeinate": ("-t", "-w"),
+    "exec": ("-a",),
+    "command": (),
+    "builtin": (),
+    "nohup": (),
+}
+# Characters that end a word even with no blank in front of them.
+META = ";|&()<>\n`"
+SHELLS = ("bash", "sh", "zsh", "dash")
+MAX_DEPTH = 3
+
+
+class Block(Exception):
+    """Raised with the reason a call must not go ahead."""
+
+
+# ---------------------------------------------------------------- task state
+
+def git(directory, *args):
+    """Output of a read-only git command, or None if it failed."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", directory] + list(args),
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.strip()
+
+
+def repo_root(directory):
+    top = git(directory, "rev-parse", "--show-toplevel")
+    return os.path.realpath(top if top else directory)
+
+
+def task_active(folders):
+    """True if a flok task that has not shipped is active in one of the folders."""
+    for folder in folders:
+        pointer = os.path.join(folder, ".context", "active-task.txt")
+        try:
+            with open(pointer, encoding="utf-8") as handle:
+                name = handle.read().strip()
+        except OSError:
+            continue
+        task_dir = os.path.join(folder, ".context", "tasks", name)
+        if not name or os.path.basename(name) != name or not os.path.isdir(task_dir):
+            continue
+        try:
+            with open(os.path.join(task_dir, "status.json"), encoding="utf-8") as handle:
+                stage = json.load(handle).get("stage")
+        except (OSError, ValueError, AttributeError):
+            return True  # a task folder with unreadable state still counts
+        if stage != "shipped":
+            return True
+    return False
+
+
+# --------------------------------------------------------------------- paths
+
+def resolve(path, directory):
+    path = os.path.expanduser(path)
+    if not os.path.isabs(path):
+        path = os.path.join(directory, path)
+    return os.path.realpath(path)
+
+
+def inside(path, base):
+    return path == base or path.startswith(base.rstrip(os.sep) + os.sep)
+
+
+def allowed_path(path, roots):
+    return any(inside(path, root) for root in roots)
+
+
+# ------------------------------------------------------------ command parsing
+
+def read_word(text, i):
+    """Read one shell word starting at text[i]. Returns (word or None, next index).
+
+    Quotes and backslashes are removed, so quoted text stays one word:
+    `echo "git push origin main"` is two words.
+    """
+    out, seen, n = [], False, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "'":
+            end = text.find("'", i + 1)
+            if end < 0:
+                end = n
+            out.append(text[i + 1:end])
+            seen, i = True, end + 1
+        elif text.startswith("$'", i):
+            # $'...': a backslash escapes the next character, an apostrophe too.
+            seen, i = True, i + 2
+            while i < n and text[i] != "'":
+                if text[i] == "\\" and i + 1 < n:
+                    i += 1
+                out.append(text[i])
+                i += 1
+            i += 1
+        elif ch == '"':
+            seen, i = True, i + 1
+            while i < n and text[i] != '"':
+                if text[i] == "\\" and i + 1 < n and text[i + 1] in '"\\$`\n':
+                    i += 1
+                    if text[i] != "\n":
+                        out.append(text[i])
+                elif text.startswith("$(", i):
+                    # A command substitution has its own quoting: a quote
+                    # inside it does not end this one. Its text is kept as
+                    # part of the word and is not followed.
+                    try:
+                        end = skip_substitution(text, i)
+                    except RecursionError:
+                        end = -1  # nested too deep to follow: read it as before
+                    if end > i:
+                        out.append(text[i:end])
+                        i = end
+                        continue
+                    out.append(text[i])
+                else:
+                    out.append(text[i])
+                i += 1
+            i += 1
+        elif ch == "\\" and i + 1 < n:
+            if text[i + 1] != "\n":
+                out.append(text[i + 1])
+                seen = True
+            i += 2
+        elif ch in " \t" or ch in META:
+            break
+        else:
+            out.append(ch)
+            seen, i = True, i + 1
+    return ("".join(out) if seen else None), i
+
+
+def skip_blanks(text, i):
+    while i < len(text) and text[i] in " \t":
+        i += 1
+    return i
+
+
+def read_heredoc_bodies(text, i, pending):
+    """text[i] is the first character after the line that opened the heredocs
+    in `pending`, a list of (delimiter, strip_tabs). Returns (bodies, index
+    after the last delimiter line): the bodies in order, each up to its
+    delimiter."""
+    bodies, n = [], len(text)
+    for delimiter, strip_tabs in pending:
+        lines = []
+        while i < n:
+            end = text.find("\n", i)
+            if end < 0:
+                end = n
+            line = text[i:end]
+            i = min(end + 1, n)
+            if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                break
+            lines.append(line)
+        bodies.append("\n".join(lines))
+    return bodies, i
+
+
+def skip_double_quotes(text, i):
+    """text[i] is an opening double quote. Returns the index after the closing
+    one, or -1 if there is none."""
+    i, n = i + 1, len(text)
+    while i < n:
+        if text[i] == "\\":
+            i += 2
+        elif text[i] == '"':
+            return i + 1
+        elif text.startswith("$(", i):
+            i = skip_substitution(text, i)
+            if i < 0:
+                return -1  # it never closes, so neither does this quote
+        else:
+            i += 1
+    return -1
+
+
+def skip_substitution(text, i):
+    """text[i:i + 2] is `$(`. Returns the index after the `)` that closes it,
+    or -1 if nothing does. Quotes, comments, heredoc bodies and nested
+    parentheses inside it are stepped over, and `<<` inside `(( ))` is a
+    shift, not a heredoc."""
+    n = len(text)
+    parens, pending = [], []
+    j = i + 1
+    while j < n:
+        ch = text[j]
+        if ch == "\\":
+            j += 2
+        elif ch == "'":
+            j = text.find("'", j + 1) + 1
+            if j <= 0:
+                return -1
+        elif text.startswith("$'", j):
+            j += 2
+            while j < n and text[j] != "'":
+                j += 2 if text[j] == "\\" else 1
+            j += 1
+        elif ch == '"':
+            j = skip_double_quotes(text, j)
+            if j < 0:
+                return -1
+        elif ch == "(":
+            parens.append(text.startswith("((", j))
+            j += 1
+        elif ch == ")":
+            parens.pop()
+            j += 1
+            if not parens:
+                return j
+        elif ch == "#" and not any(parens) and text[j - 1] in " \t\n;|&(":
+            end = text.find("\n", j)
+            if end < 0:
+                return -1
+            j = end
+        elif ch == "\n" and pending:
+            _, j = read_heredoc_bodies(text, j + 1, pending)
+            pending = []
+        elif text.startswith("<<", j) and not text.startswith("<<<", j) and not any(parens):
+            j += 2
+            strip_tabs = j < n and text[j] == "-"
+            if strip_tabs:
+                j += 1
+            delimiter, j = read_word(text, skip_blanks(text, j))
+            if delimiter:
+                pending.append((delimiter, strip_tabs))
+        else:
+            j += 1
+    return -1
+
+
+def split_commands(text):
+    """Split a shell command line into simple commands.
+
+    Returns a list of (words, bodies): the command's words, and the text of
+    any heredoc or here-string given to it. Left out, because a shell does not
+    run them as part of the command: `#` comments, heredoc bodies (kept only
+    in `bodies`), and redirections with their targets.
+    """
+    commands, words, bodies, pending = [], [], [], []
+    # One entry per open parenthesis: True if it opened with `((`, which is
+    # arithmetic, where `<<` is a shift and not a heredoc.
+    parens = []
+    i, n = 0, len(text)
+
+    def end_command():
+        nonlocal words, bodies
+        if words:
+            commands.append((words, bodies))
+        words, bodies = [], []
+
+    while i < n:
+        ch = text[i]
+        if ch in " \t":
+            i += 1
+        elif ch == "\n":
+            end_command()
+            i += 1
+            # The lines after this one are the bodies of the heredocs opened
+            # on it, in order, each up to its delimiter.
+            found, i = read_heredoc_bodies(text, i, [p[:2] for p in pending])
+            for (_, _, body), lines in zip(pending, found):
+                body.append(lines)
+            pending = []
+        elif ch == "#":
+            # Only reached at the start of a word: a comment, to the line's end.
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+        elif text.startswith(("&&", "||"), i):
+            end_command()
+            i += 2
+        elif text.startswith("&>", i):
+            i += 1  # `&>file`: the redirection is handled on the next turn
+        elif ch in ";|&()`":
+            end_command()
+            if ch == "(":
+                parens.append(text.startswith("((", i))
+            elif ch == ")" and parens:
+                parens.pop()
+            i += 1
+        elif text.startswith("<<", i) and not text.startswith("<<<", i) and not any(parens):
+            i += 2
+            strip_tabs = i < n and text[i] == "-"
+            if strip_tabs:
+                i += 1
+            delimiter, i = read_word(text, skip_blanks(text, i))
+            if delimiter:
+                pending.append((delimiter, strip_tabs, bodies))
+        elif ch in "<>":
+            here_string = text.startswith("<<<", i)
+            while i < n and text[i] in "<>|&":
+                i += 1
+            if i < n and text[i] == "(":
+                continue  # process substitution: the ( starts a command
+            target, i = read_word(text, skip_blanks(text, i))
+            if here_string and target is not None:
+                bodies.append(target)
+        else:
+            word, end = read_word(text, i)
+            if word is not None and not (
+                # `2>file`: the 2 belongs to the redirection.
+                word.isdigit() and end == i + len(word) and end < n and text[end] in "<>"
+            ):
+                words.append(word)
+            i = end if end > i else i + 1
+    end_command()
+    return commands
+
+
+def strip_prefix(words):
+    """Drop what can stand in front of a command: VAR=value words, shell
+    keywords, and wrappers such as `sudo -u me` or `timeout 60` with their
+    own options."""
+    words = list(words)
+    while words:
+        head = words[0]
+        if head in KEYWORDS or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", head):
+            words.pop(0)
+            continue
+        name = os.path.basename(head)
+        if name not in WRAPPERS:
+            break
+        words.pop(0)
+        while words and words[0].startswith("-") and len(words[0]) > 1:
+            option = words.pop(0)
+            if option == "--":
+                break
+            if option in WRAPPERS[name] and words:
+                words.pop(0)
+        if name == "timeout" and words:
+            words.pop(0)  # the duration
+    return words
+
+
+# ----------------------------------------------------------------- the rules
+
+def check_push(args, directory, shown):
+    positional = []
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+            continue
+        if arg in ("-o", "--push-option", "--repo", "--receive-pack", "--exec"):
+            skip = True
+            continue
+        if arg.startswith("--"):
+            if arg == "--force" or arg.startswith("--force-with-lease"):
+                raise Block(
+                    "`%s` is a force push. flok never rewrites a branch on the remote; "
+                    "add a new commit instead, or ask the developer to do it by hand." % shown
+                )
+            if arg in ("--all", "--mirror", "--branches"):
+                raise Block(
+                    "`%s` pushes every branch, main included. Push the task's own branch by name." % shown
+                )
+            continue
+        if arg.startswith("-") and len(arg) > 1:
+            if "f" in arg[1:]:
+                raise Block(
+                    "`%s` is a force push. flok never rewrites a branch on the remote; "
+                    "add a new commit instead, or ask the developer to do it by hand." % shown
+                )
+            continue
+        positional.append(arg)
+
+    refspecs = positional[1:]
+    targets = []
+    for spec in refspecs:
+        if spec.startswith("+"):
+            raise Block(
+                "`%s` is a force push (the + in front of the refspec). flok never rewrites "
+                "a branch on the remote." % shown
+            )
+        target = spec.split(":")[-1] if ":" in spec else spec
+        targets.append(target)
+    if not refspecs:
+        targets.append("HEAD")
+    for target in targets:
+        if target in ("HEAD", "@"):
+            target = git(directory, "rev-parse", "--abbrev-ref", "HEAD") or ""
+        for prefix in ("refs/heads/",):
+            if target.startswith(prefix):
+                target = target[len(prefix):]
+        if target in PROTECTED:
+            raise Block(
+                "`%s` pushes to %s. flok never pushes to main or master: push the task's "
+                "own branch and open a pull request, which the developer merges." % (shown, target)
+            )
+
+
+def check_reset(args, directory, shown):
+    if "--hard" not in args:
+        return
+    unpushed = git(directory, "rev-list", "--max-count=1", "HEAD", "--not", "--remotes")
+    if unpushed:
+        raise Block(
+            "`%s` would throw away work: this branch has commits that are on no remote. "
+            "Push the branch first, or use a new commit or `git revert` instead." % shown
+        )
+
+
+def check_git(words, directory, shown):
+    args = words[1:]
+    while args:
+        arg = args[0]
+        if arg == "-C" and len(args) > 1:
+            directory = resolve(args[1], directory)
+            args = args[2:]
+        elif arg in ("-c", "--git-dir", "--work-tree", "--namespace") and len(args) > 1:
+            args = args[2:]
+        elif arg.startswith("-"):
+            args = args[1:]
+        else:
+            break
+    if not args:
+        return
+    if args[0] == "push":
+        check_push(args[1:], directory, shown)
+    elif args[0] == "reset":
+        check_reset(args[1:], directory, shown)
+
+
+def check_rm(words, directory, roots, shown):
+    recursive = False
+    paths = []
+    only_paths = False
+    for arg in words[1:]:
+        if only_paths:
+            paths.append(arg)
+        elif arg == "--":
+            only_paths = True
+        elif arg == "--recursive":
+            recursive = True
+        elif arg.startswith("--"):
+            continue
+        elif arg.startswith("-") and len(arg) > 1:
+            if "r" in arg or "R" in arg:
+                recursive = True
+        else:
+            paths.append(arg)
+    if not recursive:
+        return
+    for path in paths:
+        if "$" in path or "`" in path:
+            raise Block(
+                "`%s` deletes a folder whose path the guard cannot work out (%s). "
+                "Write the path out in full; flok only deletes inside the repo." % (shown, path)
+            )
+        if not allowed_path(resolve(path, directory), roots):
+            raise Block(
+                "`%s` deletes %s, which is outside the repo (%s). flok only deletes "
+                "inside the repo or the session's scratchpad folder." % (shown, path, roots[0])
+            )
+
+
+def check_command(text, directory, roots, depth=0):
+    for words, bodies in split_commands(text):
+        words = strip_prefix(words)
+        if not words:
+            continue
+        shown = " ".join(words)
+        if len(shown) > 160:
+            shown = shown[:157] + "..."
+        name = os.path.basename(words[0])
+        if name == "cd":
+            # Later commands in the same line run from the new folder.
+            if len(words) > 1 and "$" not in words[1]:
+                directory = resolve(words[1], directory)
+        elif name == "git":
+            check_git(words, directory, shown)
+        elif name == "rm":
+            check_rm(words, directory, roots, shown)
+        elif name in SHELLS and depth < MAX_DEPTH:
+            for i, arg in enumerate(words[1:-1], start=1):
+                if re.match(r"^-[a-z]*c$", arg):
+                    check_command(words[i + 1], directory, roots, depth + 1)
+                    break
+            # A heredoc or here-string given to a shell is run by it.
+            for body in bodies:
+                check_command(body, directory, roots, depth + 1)
+
+
+def check_write(tool, tool_input, directory, roots):
+    path = tool_input.get("file_path")
+    if not isinstance(path, str) or not path:
+        return
+    if not allowed_path(resolve(path, directory), roots):
+        raise Block(
+            "%s to %s is outside the repo (%s). flok only writes inside the repo or the "
+            "session's scratchpad folder. If this file really has to change, ask the "
+            "developer to do it." % (tool, path, roots[0])
+        )
+
+
+# ---------------------------------------------------------------------- main
+
+def main():
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        print("flok guard: the hook input was not JSON; nothing was checked.", file=sys.stderr)
+        return 1
+    if not isinstance(data, dict):
+        return 0
+    tool = data.get("tool_name")
+    tool_input = data.get("tool_input")
+    if tool not in ("Bash", "Write", "Edit") or not isinstance(tool_input, dict):
+        return 0
+
+    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) and data.get("cwd") else os.getcwd()
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or cwd
+    root = repo_root(project)
+    folders = []
+    for folder in (os.path.realpath(project), root, repo_root(cwd)):
+        if folder not in folders:
+            folders.append(folder)
+    if not task_active(folders):
+        return 0
+
+    roots = [root]
+    scratch = data.get("scratchpad_dir")
+    if isinstance(scratch, str) and scratch:
+        roots.append(os.path.realpath(scratch))
+
+    try:
+        if tool == "Bash":
+            command = tool_input.get("command")
+            if isinstance(command, str):
+                check_command(command, cwd, roots)
+        else:
+            check_write(tool, tool_input, cwd, roots)
+    except Block as block:
+        print("flok guard: blocked. %s" % block, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as error:  # a bug here must be visible and must not block
+        print("flok guard: internal error, nothing was checked: %r" % (error,), file=sys.stderr)
+        sys.exit(1)

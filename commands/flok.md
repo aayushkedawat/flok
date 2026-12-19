@@ -62,6 +62,7 @@ Never guess silently past ambiguity about which stage you're in or what the deve
        "last_review": null,
        "retry_count": 0,
        "retry_limit": 3,
+       "checks": [],
        "history": []
      }
      ```
@@ -80,8 +81,8 @@ Never guess silently past ambiguity about which stage you're in or what the deve
 | `prd_drafted` | PRD draft awaiting developer decision | handle per §3; on approval → lock to `01-prd.md`, set `prd_approved` |
 | `prd_approved` | PRD locked | dispatch `flok:flok-architect` → produces `02-architecture.draft.md` → set `architecture_drafted`, surface for approval |
 | `architecture_drafted` | architecture draft awaiting developer decision | handle per §3; on approval → lock to `02-architecture.md`, generate `03-tasks.md` from its task breakdown, set `architecture_approved` |
-| `architecture_approved` | architecture locked, task list ready | set `coding_in_progress` → dispatch `flok:flok-coder` for the next `todo` task(s) |
-| `coding_in_progress` | Coder working through `03-tasks.md` | when the Coder reports all tasks `done`, update `coder_progress`, set `coding_done` |
+| `architecture_approved` | architecture locked, task list ready | make sure `.flok/profile.json` exists (§7) → set `coding_in_progress` → dispatch `flok:flok-coder` for the next `todo` task(s) |
+| `coding_in_progress` | Coder working through `03-tasks.md` | every time the Coder returns, run the checks yourself (§7). Checks failed → apply retry policy (§4), dispatch `flok:flok-coder` again with the failing output. Checks passed and all tasks `done` → update `coder_progress`, set `coding_done` |
 | `coding_done` | implementation complete per Coder | set `testing_in_progress` → dispatch `flok:flok-tester` |
 | `testing_in_progress` | Tester running | on result: pass → append to `04-review-log.md`, set `tests_passed`; fail → append findings, set `tests_failed` |
 | `tests_failed` | Tester found failures | apply retry policy (§4): increment `retry_count`, then either set `coding_in_progress` → dispatch `flok:flok-coder` with the failure summary, or escalate |
@@ -103,18 +104,22 @@ Applies to `01-prd` and `02-architecture`, and in spirit to Coder, Tester and Re
    { "artifact": "01-prd.draft.md", "content_hash": "<hash of the draft as written>", "surfaced_at": "<timestamp>" }
    ```
    Compute `content_hash` with a stable hash over the file's bytes at the moment you surface it (`shasum -a 256 <file>`, or `sha256sum <file>`, via Bash).
+   Then record the stop in the shared event stream, with one plain Bash command (it does nothing if the developer has no `~/.agentkit/` folder, and it never fails the task):
+   ```
+   python3 "${CLAUDE_PLUGIN_ROOT}/hooks/events.py" opened --task <task folder name> --artifact 01-prd.draft.md --hash <content_hash>
+   ```
 2. Ask explicitly: "Approve this, or would you like changes?" Then stop and wait. Do not treat silence, a topic change, or a vague "looks good" framed as a question as approval. Approval must be an unambiguous affirmative ("approve", "approved", "yes, ship it", "looks good, proceed").
 3. **A manual edit to the draft file is never implicit approval.** Before acting on an "approve" response, re-read the draft file and recompute its hash. If it no longer matches `pending_approval.content_hash`, the file changed underneath you (the developer edited it directly). Treat this as a revision, not an approval: summarize what changed, ask the developer to confirm the new version is what they want approved, and re-surface `pending_approval` with the new hash. Only lock when the approval you receive corresponds to the content currently on disk.
-4. On genuine explicit approval: copy or rename the draft to its locked name (`01-prd.draft.md` → `01-prd.md`, and so on) or, if you are editing frontmatter in place, set `approved: true` in the file's frontmatter. Pick one convention and apply it consistently within a task. Clear `pending_approval` to `null` and advance `stage`.
-5. On requested changes: dispatch the same specialist again with the developer's feedback plus the current draft, get a new draft, and repeat from step 1. Don't patch the file yourself. The specialist owns its own artifact.
+4. On genuine explicit approval: copy or rename the draft to its locked name (`01-prd.draft.md` → `01-prd.md`, and so on) or, if you are editing frontmatter in place, set `approved: true` in the file's frontmatter. Pick one convention and apply it consistently within a task. Clear `pending_approval` to `null` and advance `stage`. Then record the decision, using the artifact name and hash that were in `pending_approval`: `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/events.py" decided --task <task folder name> --artifact <artifact> --hash <content_hash> --decision approved`.
+5. On requested changes: record the decision first, with the same command as in step 4 but `--decision rejected`. Then dispatch the same specialist again with the developer's feedback plus the current draft, get a new draft, and repeat from step 1 (the new draft has a new hash, so it is recorded as a new `opened`). Don't patch the file yourself. The specialist owns its own artifact.
 6. **Revising an already-locked file** (the developer wants to change an approved PRD or architecture after the fact) re-opens it: copy it back to a `.draft.md` (or set `approved: false`), route the requested change to the specialist, and once a new version comes back, summarize *what changed* relative to the previous locked version, never just "updated as requested". Re-run `pending_approval` per step 1.
 
 Coder, Tester and Reviewer stages don't produce a standalone draft file in the same sense, but the same spirit applies: report their output to the developer as it completes instead of silently chaining to the next specialist. You don't need a stop-the-world approval gate on every individual Coder task, but you do need to surface Tester and Reviewer verdicts before moving on, and you must never dispatch `flok:flok-github-expert` without the developer having seen that tests passed and review approved.
 
 ## 4. Retry loops and escalation
 
-- `retry_count` (in `status.json`) tracks consecutive Coder↔Tester or Coder↔Reviewer loops for the *current* stage pairing. Reset it to `0` whenever a stage newly turns green (`tests_passed`, `review_approved`) or when the developer intervenes with new instructions.
-- Default `retry_limit` is `3`. On `tests_failed` or `review_changes_requested`, increment `retry_count`; if it is now `> retry_limit`, **stop looping automatically**: report to the developer exactly what is stuck (the last 1-2 rounds of findings from `04-review-log.md`) and ask how they want to proceed (more attempts, manual fix, change scope, abandon). Do not keep retrying past the limit.
+- `retry_count` (in `status.json`) tracks consecutive Coder↔Tester or Coder↔Reviewer loops for the *current* stage pairing. A coder wave sent back because your own checks failed (§7) counts as one loop too, and passing checks do not reset the count. Reset it to `0` whenever a stage newly turns green (`tests_passed`, `review_approved`) or when the developer intervenes with new instructions.
+- Default `retry_limit` is `3`. On `tests_failed`, `review_changes_requested` or a failed check run, increment `retry_count`; if it is now `> retry_limit`, **stop looping automatically**: report to the developer exactly what is stuck (the last 1-2 rounds of findings from `04-review-log.md`) and ask how they want to proceed (more attempts, manual fix, change scope, abandon). Do not keep retrying past the limit.
 - Always append every round to `04-review-log.md` (never overwrite) so the history is fully reconstructable. This file is informational and does not itself gate transitions, but it is your and the developer's record of *why* things happened.
 
 ## 5. Dispatching specialists
@@ -125,8 +130,39 @@ Coder, Tester and Reviewer stages don't produce a standalone draft file in the s
 - If a specialist reports that it could not read its template or stack profile from the plugin folder, do not accept or surface what it produced. Stop and give the developer the message from §1 step 3, with the path the specialist named.
 - Never let a specialist decide it is time to move to the next stage. That is your call, driven by `status.json`, after developer approval where required.
 - If a specialist's output implies it thinks a *different* agent should be dispatched next, ignore that framing. You decide the next stage from the table in §2.
-- Detect the project's stack for the Coder by checking for marker files (`pubspec.yaml`, `package.json`, `go.mod`, `Cargo.toml`, `requirements.txt`/`pyproject.toml`, `*.csproj`, etc.) and tell the Coder what you found; the Coder loads its own stack-specific conventions from there.
+- Tell the Coder the stack named in `.flok/profile.json` (§7) and that its build, test, lint and format commands are the ones in that file. The Coder loads its stack's conventions from there.
+- The plugin ships a guard hook (`hooks/guard.py`) that is on while a task is active. It blocks pushes to `main` or `master`, force pushes, `git reset --hard` over unpushed commits, and deletes or writes outside the repo. If a call of yours or a specialist's is blocked, do not look for another way to do the same thing. Report the block to the developer.
 
 ## 6. Tone with the developer
 
 Be concise and status-forward: which stage you're in, what's pending, what you need from them. Don't re-explain the whole pipeline every turn; they know it. When surfacing a draft, lead with the content, not a preamble.
+
+## 7. Checks you run yourself after every coder wave
+
+A coder wave is one `flok:flok-coder` dispatch. **A wave is never done on the Coder's word.** Whatever the Coder reports about building or passing, you run the project's real commands and read the result yourself.
+
+**The profile.** The commands live in `.flok/profile.json` in the project (`stack`, and `commands.install`, `build`, `test`, `lint`, `format`, each with `run` and a `timeout` in seconds). `/flok-init` writes it. If it does not exist when you reach `architecture_approved`, create it before dispatching the Coder:
+
+1. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/detect_profile.py" .` through Bash. It prints the profile for this project as JSON.
+2. Show the developer the stack and the five commands, and ask them to confirm or edit. If the stack is `generic`, every command is empty: ask the developer for the commands.
+3. Write the confirmed profile to `.flok/profile.json` with the Write tool. Then carry on.
+
+**After each wave**, once the Coder has returned:
+
+1. Run exactly this, as one plain Bash command with nothing chained to it, and give the call a timeout of 600000 ms:
+   ```
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_checks.py" --task-dir .context/tasks/<task folder name>
+   ```
+   It first prints `flok checks, wave <n>: started`. Note that number: it is this wave, and it is the only record you may go by. The script writes a record for the wave to `status.json.checks` with `state` `running` before the first command starts, runs `build`, then `test`, then `lint` from the profile, each under its own timeout, keeps the full output in `.context/tasks/<task>/checks/wave-<n>-<check>.log`, and sets `state` to `finished` at the end. Do not edit that record and do not write one by hand. Read `status.json` again before your next write to it, so that you keep the record.
+2. Go by the exit code first:
+   - **code 0 or 1:** the wave finished. Carry on with step 3.
+   - **code 3:** the checks are still running (they can take longer than one Bash call may). This is not a result. Run the same command again with ` --wait` added, as one plain Bash command with the same 600000 ms timeout, and repeat until the code is not 3. Do not start a new run and do not dispatch anyone while you wait.
+   - **code 5:** the run was interrupted before it finished. This is not a result. Run the checks again from step 1, once; if it is interrupted again, stop and tell the developer.
+   - **code 2 or code 4:** the checks could not run at all (2: no profile or an unreadable `status.json`; 4: the `checks` list in `status.json` is malformed, and the message says which entry). Nothing was recorded. Fix the cause or report it to the developer, and run again from step 1.
+   - **anything else**, including a Bash call that was cut off or returned no exit code: not a result. Run the command with ` --wait` to find out what state the wave is in.
+3. Read the last record in `status.json.checks`. Accept it only if its `wave` is the number printed in step 1 **and** its `state` is `finished`. A record for an earlier wave says nothing about this one, however good it looks. A record whose `state` is `running` or `interrupted` is not a result either: go back to step 2 (`--wait` for `running`, a new run for `interrupted`). In a finished record each of `build`, `test`, `lint` has a `status`: `passed`, `failed`, `timeout`, `skipped` (nothing to run; `reason` says why: the profile has no command, or the project's `package.json` has no such script) or `not_run` (an earlier check in the wave failed).
+4. **Any `failed` or `timeout`:** the wave is not done. Stay in `coding_in_progress`, apply the retry policy (§4), and dispatch `flok:flok-coder` again as a fix round. Its prompt must carry the failing output itself (the last lines the script printed, which include the error) and the path of the log file, plus the command that failed. Tell it to fix only that. When it returns, run the checks again from step 1.
+5. **A finished record for this wave with no `failed` and no `timeout`:** the wave passed. If `03-tasks.md` still has `todo` tasks, dispatch the next wave; otherwise update `coder_progress` and set `coding_done`.
+6. Tell the developer the result of every check run in one line (for example "wave 2: build passed, test passed, lint skipped"). A `skipped` check is not a pass: say that nothing was verified there, give the reason from the record, and suggest adding the command to `.flok/profile.json` (or the script to `package.json`).
+
+If a check fails only because the project's dependencies are not installed, run the profile's `install` command once through Bash and run the checks again; say so to the developer. Never mark a check as passed yourself, never skip the run because the Coder says it already ran the commands, never go by a record from an earlier wave, and never set `coding_done` unless the latest record is `finished`, is for the wave you just ran, and has no `failed` or `timeout`.

@@ -139,7 +139,8 @@
     },
     "cost_usd": {
       "type": "number",
-      "minimum": 0
+      "minimum": 0,
+      "description": "What the call cost at API list price. With runner api this was billed. With runner max it was not: it is the list price of the same call. Sum only api rows for spend"
     },
     "runner": {
       "type": "string",

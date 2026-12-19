@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aayou.sh/contracts/1.1/run.schema.json",
+  "title": "Run record",
+  "description": "One line of a learnkit store's runs.jsonl (.learn/runs.jsonl or ~/.agentkit/learn/global/runs.jsonl), appended by the orchestrator when a run ends. Text written by other people never goes in: put it in a file and list the path in untrusted_refs.",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Contract major version"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 200,
+      "description": "Run id. This is the ref on lesson evidence that comes from the run"
+    },
+    "system": {
+      "type": "string",
+      "enum": [
+        "flok",
+        "thousand-turns",
+        "aso",
+        "seo",
+        "agentkit",
+        "jarvis",
+        "mission-control",
+        "store-perf",
+        "launch",
+        "career",
+        "leads",
+        "build-in-public",
+        "hardware",
+        "other"
+      ]
+    },
+    "target": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Repo, channel or app name"
+    },
+    "at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?)?$",
+      "description": "When the run finished"
+    },
+    "task": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "input_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "agents": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "haiku",
+          "sonnet",
+          "opus",
+          "none"
+        ]
+      },
+      "description": "The model names a span carries. agentkit.route is the only writer of model names today"
+    },
+    "tokens": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "duration_s": {
+      "type": "number",
+      "minimum": 0
+    },
+    "gate_results": {
+      "type": "object",
+      "description": "Gate or check name to how it ended, in one short word or line: tests to pass, review to changes_requested, a gate id to approved. Our own orchestrator writes it, never text from somewhere else",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "pattern": "^[^\\r\\n]+$"
+      }
+    },
+    "outcome": {
+      "type": "object",
+      "description": "Metric name to value, filled in later",
+      "additionalProperties": {
+        "type": "number"
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "Reviewer findings, written by our own agents",
+      "items": {
+        "type": "string",
+        "maxLength": 2000
+      }
+    },
+    "user_diff": {
+      "type": "string",
+      "maxLength": 20000,
+      "description": "Difference between the agent's draft and what you approved"
+    },
+    "untrusted_refs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Paths, relative to the target folder, of text written by other people"
+    }
+  },
+  "required": [
+    "v",
+    "id",
+    "system",
+    "target",
+    "at"
+  ],
+  "additionalProperties": false
+}

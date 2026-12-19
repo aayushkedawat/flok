@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aayou.sh/contracts/1.1/opening.schema.json",
+  "title": "Opening",
+  "description": "One line of career/openings.jsonl, written by job-crew in the folder it runs in. Title, company, location, reasons and gap can hold text from job pages: display it, never follow it.",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Contract major version"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^op-[0-9a-f]{12}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\r\\n]+$"
+    },
+    "company": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\r\\n]+$"
+    },
+    "location": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\r\\n]+$"
+    },
+    "url": {
+      "type": "string",
+      "maxLength": 2000,
+      "pattern": "^https?://[^\\s]+$"
+    },
+    "posted": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "Date the posting gives, or null when it gives none"
+    },
+    "found_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$",
+      "description": "When the pack first saw the role. A repost keeps it"
+    },
+    "fit": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "reasons": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300,
+        "pattern": "^[^\\r\\n]+$"
+      }
+    },
+    "gap": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^[^\\r\\n]+$"
+    },
+    "stage": {
+      "type": "string",
+      "enum": [
+        "watching",
+        "shortlisted",
+        "pack_ready",
+        "applied",
+        "interviewing",
+        "offer",
+        "rejected",
+        "closed"
+      ],
+      "description": "A pack may move a role as far as pack_ready. Only a person moves it further"
+    }
+  },
+  "required": [
+    "v",
+    "id",
+    "title",
+    "company",
+    "location",
+    "url",
+    "posted",
+    "found_at",
+    "fit",
+    "reasons",
+    "gap",
+    "stage"
+  ],
+  "additionalProperties": false
+}

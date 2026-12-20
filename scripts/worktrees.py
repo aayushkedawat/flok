@@ -640,8 +640,9 @@ class Wave(object):
 
 
 def delete(place, entry):
-    """The command that removes what was added: a file, or a whole repo."""
-    return "rm %s-- %s" % ("-rf " if entry[2] == REPO_IN_REPO else "", shlex.quote(str(place)))
+    """The command that removes a file that was added. There is none for a whole
+    repo: what is in it may be nowhere else."""
+    return "" if entry[2] == REPO_IN_REPO else "rm -- %s" % shlex.quote(str(place))
 
 
 def need(wave, command, *phases):
@@ -1004,6 +1005,9 @@ def main_changes(wave, table, only=None):
         text = "main tree: %s changed %s; it belongs to %s.\n" % (wave.shown(path), when, whose(table, local))
         if entry is None:
             text += "    It is a git repo of its own. It was emptied or filled, or git can no longer look into it.\n"
+        elif not command:
+            text += ("    It is a whole git repo that was not there before. flok does not delete it. If it should not "
+                     "be there, the developer can move or remove it themselves.\n")
         else:
             text += "    If a coder did it, this puts it back:\n      %s\n" % command
         if owner and owner.number in wave.numbers:

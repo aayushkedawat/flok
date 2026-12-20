@@ -31,7 +31,7 @@ class OldTables(first.Base):
 class Procedure(static.Case):
     def test_a_repo_or_folder_is_never_deleted(self):
         check = static.read("commands", "flok.md").split("5. **Check", 1)[1].split("6. **Merge", 1)[0]
-        self.has(check, "never delete", "whole repo or folder", "not theirs")
+        self.has(check, "never delete a whole repo or folder", "not theirs", "themselves")
 
 
 class Readme(static.Case):

@@ -44,7 +44,7 @@ You → /flok ORCHESTRATOR (main session, single entry point)
         │
         ├─→ PRODUCT MANAGER   research + PRD
         ├─→ ARCHITECT          tech design + task breakdown
-        ├─→ CODER               implementation, task-by-task
+        ├─→ CODER               implementation, up to 3 independent tasks at once
         ├─→ TESTER              tests against PRD acceptance criteria
         ├─→ REVIEWER            code review, requests changes or approves
         └─→ GITHUB EXPERT       branch, commit, PR, description, labels
@@ -90,6 +90,28 @@ A coder wave is never done on the Coder's word. After every Coder dispatch the o
 
 The Coder still loads a stack cheat sheet from `profiles/*.md` (Flutter, Node, Go, Python, .NET, Rust, or a generic fallback) for conventions. Add a `profiles/<stack>.md` and, for checks, a `profiles/<stack>.json` to extend flok to another ecosystem.
 
+### File ownership and waves
+
+Independent tasks are built at the same time, and scripts, not agents, keep them apart.
+
+- **Ownership.** The Architect's task table has a `Files` column. Every file a task adds, changes or deletes belongs to exactly one task. `scripts/tasks.py` checks the table before you are asked to approve it: overlapping paths, names that differ only in letter case, paths outside the project, and unknown or circular dependencies are errors. What one task makes and another uses is written down under "Contracts between tasks".
+- **Waves.** A wave is the tasks whose dependencies are done, at most 3. Set `"max_parallel": 1` (or 2) at the top level of `.flok/profile.json` to lower that; a higher number still means 3.
+- **Worktrees.** Each coder of a wave gets its own git worktree under `.flok/worktrees/`, inside the project but hidden from git. It starts from your working tree as it is, uncommitted and untracked files included, without `.context/` and `.flok/`. The profile's `install` command runs in each one, because ignored folders such as `node_modules` are not copied. For Python it does not run: `pip install -e .` there would point your environment at a folder that is about to be deleted.
+- **Check, then merge.** When every coder has finished, `scripts/worktrees.py check` reads from git what each one changed. A change to a file the task does not own, in its worktree or in your own tree, stops the wave and names the file and its owner. `merge` then puts all results into your working tree or none of them, unstaged. After that the worktrees are removed and the build, test and lint checks run on the merged tree.
+- **`NEEDS_CHANGE`.** A coder that needs a file it does not own reports it and leaves the file alone. The need goes to the task that owns the file; if nobody does, or a contract has to change, the architecture is opened again for you to approve.
+- **One at a time.** A single task, and every fix round after a merge, runs in your working tree with one coder; the ownership check still applies. So does a project with no commit, a merge or rebase in progress, submodules, or a failed install. Without git, or with a task list from before F3 (no `Files` column), there is no ownership check either.
+
+Your branch, commits, index and stash are never written, and your uncommitted work is left as it is whatever happens. If a session ends in the middle of a wave, `/flok continue` picks it up; `python3 <plugin>/scripts/worktrees.py status --task-dir .context/tasks/<task>` says where it stands.
+
+**Snapshots can hold secrets.** To start the coders from your working tree, flok stores it as commits in your local repo, held by refs under `refs/flok/`. They contain every untracked file that git does not ignore, so a `.env` that nobody put in `.gitignore` is in there.
+
+- The refs are deleted as soon as the wave is cleaned up, also when its work is discarded.
+- They must never be pushed. A plain `git push` does not send them, and the guard hook blocks a push of `refs/flok/`, of all refs, or from a coder's worktree during a flok task. The hook does not see what you type in your own terminal: do not run `git push --mirror` there while a wave is open.
+- Deleting a ref does not erase the file contents at once. They stay in `.git/objects`, unreachable and never pushed, until git tidies up (after about two weeks by default; `git gc --prune=now` does it right away, for everything unreachable in the repo).
+- The way to keep a secret out altogether is to add the file to `.gitignore`. Coders then do not see it either.
+
+Limits: a change to a file that git ignores is not seen by the check. If you edit files while a wave is open, the check stops and asks whether the change is yours. If one coder writes into another coder's worktree, in a file that other coder owns, git cannot tell the two apart.
+
 ### The guard hook
 
 `hooks/hooks.json` registers `hooks/guard.py` as a PreToolUse hook on the Bash, Write and Edit tools. It runs in the main session and inside every specialist, and it does not depend on what any agent decides.
@@ -101,6 +123,7 @@ It is on only while a flok task is active in the project: `.context/active-task.
 | A push to `main` or `master` | `git push origin main`, `git push origin HEAD:main`, a bare `git push` while on `main`, `--all`, `--mirror` |
 | Any force push | `-f`, `--force`, `--force-with-lease`, `git push origin +branch` |
 | `git reset --hard` when the branch has commits that are on no remote | |
+| A push of flok's snapshots, or any push from a coder's worktree | `git push origin refs/flok/...`, `git push origin 'refs/*:refs/*'` |
 | A recursive `rm` outside the repo | `rm -rf /tmp/x`, `rm -rf ../other` |
 | A Write or Edit outside the repo root | `../outside.txt`, `~/.claude/...` |
 
@@ -133,14 +156,16 @@ hooks/hooks.json, hooks/guard.py  # the guard hook (PreToolUse on Bash, Write, E
 hooks/events.py                   # gate events for ~/.agentkit/events.jsonl
 scripts/detect_profile.py         # picks the stack profile for a project
 scripts/run_checks.py             # runs build, test and lint and records the result
+scripts/tasks.py                  # checks the task table, works out the next wave
+scripts/worktrees.py              # one worktree per coder: start, check, merge, clean
 templates/                     # context-file skeletons the orchestrator copies per task
 profiles/                      # per stack: a cheat sheet (.md) and the commands the checks run (.json)
 contracts/                     # read-only copy of the shared state formats
 docs/PRD.md                    # full product requirements
 docs/orchestrator.md           # why the orchestrator is the command, not an agent
-tests/                         # unit tests (python3 -m unittest discover tests), tests/smoke.sh and tests/smoke_f2.sh
+tests/                         # unit tests (python3 -m unittest discover tests), tests/smoke.sh, smoke_f2.sh and smoke_f3.sh
 ```
 
 ## Status
 
-v0.2.0-alpha.1 (milestone F1: orchestration moved into the `/flok` command; milestone F2: stack profiles, checks run by the orchestrator, the guard hook). See [Non-goals](docs/PRD.md#4-non-goals-v01) for what's still deliberately out of scope (hard enforcement of the `/flok`-only boundary, multi-repo orchestration, and auto-merge are all explicitly deferred).
+v0.2.0-alpha.1 (milestone F1: orchestration moved into the `/flok` command; milestone F2: stack profiles, checks run by the orchestrator, the guard hook; milestone F3: file ownership and parallel coders in worktrees). See [Non-goals](docs/PRD.md#4-non-goals-v01) for what's still deliberately out of scope (hard enforcement of the `/flok`-only boundary, multi-repo orchestration, and auto-merge are all explicitly deferred).

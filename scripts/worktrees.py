@@ -799,7 +799,7 @@ def status_changes(wave):
             a, b = old.get(name), now.get(name)
             fine = a == b or name == "stage" and b == "coding_in_progress"
             if name == "retry_count" and isinstance(a, int) and isinstance(b, int):
-                fine = b >= a
+                fine = b >= a or b == 0  # 0: the developer stepped in
             if name == "history" and isinstance(a, list) and isinstance(b, list):
                 fine = b[:len(a)] == a
             if not fine:

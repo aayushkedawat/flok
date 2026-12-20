@@ -441,14 +441,47 @@ class Wave(object):
         return commit
 
     def main_tree(self):
-        return snapshot(self.top, [self.prefix + ".context", self.prefix + ".flok"], others=self.others())
+        # Another session can add or remove a worktree at any moment, so the
+        # list must be the same before and after, and no repo in the snapshot may
+        # be gone already, or it is made again.
+        for attempt in range(5):
+            listed, tree, error = self.look_for_others(), None, None
+            try:
+                tree = snapshot(self.top, [self.prefix + ".context", self.prefix + ".flok"], others=self.left_out)
+            except GitError as refused:
+                error = refused
+            if self.look_for_others() == listed and (tree is None or all(
+                    (self.top / path).is_dir() for path, entry in listing(self.top, tree).items()
+                    if entry[0] == REPO_IN_REPO)):
+                break
+        if tree is None:
+            raise error
+        return tree
+
+    def look_for_others(self):
+        known = self.left_out or (self.data or {}).get("others", {}).get("paths", ())
+        self.left_out = others_below(self.top, known)
+        return worktrees(self.top), set(self.left_out)
 
     def others(self):
         """The paths in this checkout where other sessions have a worktree, now
         or when the wave started."""
         if self.left_out is None:
-            self.left_out = others_below(self.top, (self.data or {}).get("others", {}).get("paths", ()))
+            self.look_for_others()
         return self.left_out
+
+    def theirs(self, path):
+        """True if a path is in another session's worktree. Asks the folder too:
+        no command may be printed that deletes or overwrites one."""
+        if under(path, self.others()):
+            return True
+        place, common = self.top / path, maybe(self.top, "rev-parse", "--git-common-dir")
+        with contextlib.suppress(OSError, ValueError):
+            points = (place / ".git").read_text(encoding="utf-8").strip()
+            admin = os.path.realpath(os.path.join(str(place), points[len("gitdir: "):]))
+            return points.startswith("gitdir: ") and os.path.dirname(admin) == os.path.realpath(
+                os.path.join(str(self.top), common, "worktrees"))
+        return False
 
     def ours(self, place):
         """True for this checkout and the worktrees of this wave."""
@@ -471,9 +504,9 @@ class Wave(object):
                         names.update("refs/heads/" + n for n in said[len("checkout: moving from "):].split(" to "))
         return names, places
 
-    def meet_others(self):
+    def meet_others(self, branches=()):
         """What to record about the other worktrees."""
-        return {"paths": sorted(self.others()), "branches": sorted(self.elsewhere()[0])}
+        return {"paths": sorted(self.others()), "branches": sorted(self.elsewhere()[0] | set(branches))}
 
     def inner_env(self, path):
         """For git in a repo inside this one (a submodule, or a repo of its
@@ -522,7 +555,7 @@ class Wave(object):
         inner, before = self.inner_repos(tree), self.data.get("inner", {})
         found = {}
         for path, entry in changes(self.top, self.data["main"], tree).items():
-            if not under(path, self.others()):  # in there since before it was theirs, or in an older record
+            if not (self.theirs(path) if REPO_IN_REPO in entry else under(path, self.others())):
                 found[path] = (entry, self.put_back(path, "main", entry))
         for old, new in case_renames(self.top, {p: f[0] for p, f in found.items()}).items():
             # Putting these back one by one would delete the file.
@@ -704,7 +737,7 @@ def start(wave, numbers, in_place):
 
 def prepare(wave, numbers, mode):
     """Snapshot, worktrees and install. Raises GitError if git refuses one."""
-    since = int(time.time())
+    since, branches = int(time.time()), wave.elsewhere()[0]
     base = wave.main_tree()
     inner = wave.inner_repos(base)
     if mode == "worktrees":
@@ -742,7 +775,7 @@ def prepare(wave, numbers, mode):
         wave.hold("t%d-start" % number, started[str(number)])
     step("held")
     wave.save(phase="running", base=base, main=base, inner=inner, started=started,
-              git=git_state(wave.top), others=wave.meet_others(), since=since, documents=wave.documents(), status=status_fields(wave))
+              git=git_state(wave.top), others=wave.meet_others(branches), since=since, documents=wave.documents(), status=status_fields(wave))
 
 
 def hidden(wave):
@@ -868,6 +901,7 @@ def git_changes(wave, only=None):
     """{what changed: its names, if it has any}, without what git can tell was
     done in another worktree, or cannot tell from a fetch or an editor. `only`
     is what an earlier wave left open: those names, judged then."""
+    before = wave.elsewhere()[0]  # a worktree can go while this looks
     old, now, found, judge = wave.data["git"], git_state(wave.top), {}, None
     for what in now:
         if what not in old or old[what] == now[what] or only is not None and what not in only:
@@ -882,7 +916,7 @@ def git_changes(wave, only=None):
         if isinstance(only, dict):
             names = [n for n in names if n in only[what]]
         elif names:
-            judge = judge or Elsewhere(wave, now["a branch or tag"])
+            judge = judge or Elsewhere(wave, now["a branch or tag"], before)
             names = [n for n in names if not judge.did(what, n)]
         if names:
             found[what] = names
@@ -894,9 +928,10 @@ class Elsewhere(object):
     that all worktrees share. A coder works in this checkout or in a worktree of
     the wave, so what it makes sits on a commit that HEAD was at there."""
 
-    def __init__(self, wave, refs):
+    def __init__(self, wave, refs, branches):
         self.wave, self.top, self.refs = wave, wave.top, refs
         self.branches, self.places = wave.elsewhere()
+        self.branches |= branches
         self.here = maybe(self.top, "symbolic-ref", "-q", "HEAD")
         since, self.commits = wave.data.get("since", 0), set()
         for place in [self.top] + [wave.root(n) for n in wave.numbers if not wave.in_place]:
@@ -929,7 +964,8 @@ class Elsewhere(object):
         if what == "the stash":
             return self.stash(name)
         if name.startswith("refs/heads/"):
-            return self.branch(name)
+            return self.branch(name) or name not in self.refs and self.reached(  # deleted, but nothing is lost
+                self.wave.data["git"][what][name], "--branches", "--remotes", *self.commits)
         if name not in self.refs:
             return self.fetched()  # with --prune-tags
         return self.reached(self.refs[name], "--remotes") or not self.reached(self.refs[name], *self.commits)
@@ -1077,7 +1113,8 @@ def accept(wave, table, mine, mine_git):
                 take.add(old)
         take_over(wave, {path: found[path][0] for path in take}, inner)
     if mine_git:
-        wave.save(git=git_state(wave.top), others=wave.meet_others(), since=int(time.time()))
+        since, branches = int(time.time()), wave.elsewhere()[0]
+        wave.save(git=git_state(wave.top), others=wave.meet_others(branches), since=since)
 
 
 def task_changes(wave, table, number, result):

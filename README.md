@@ -127,9 +127,10 @@ Branches, tags, stashes and the git config belong to all worktrees of a repo at 
 
 - a branch that was made or moved to a commit this checkout and the coders were never on, and the `branch.<name>.*` config of a branch like that;
 - a tag on a commit that a remote has, or that this checkout and the coders were never on; and any deleted tag, if there was a fetch since the wave began;
+- a deleted branch whose commits are all still in another branch;
 - keys that editors and `gh` write, such as `branch.<name>.vscode-merge-base`.
 
-Still reported: this checkout's branch, `HEAD`, index and stashes, a branch or tag on a coder's commit, and any other config key. It can be a false alarm if another session, while the wave is open, deletes a branch that no worktree is on, or leaves behind a new branch without a commit of its own. `check --mine-git` settles it.
+Still reported: this checkout's branch, `HEAD`, index and stashes, a branch or tag on a coder's commit, and any other config key. It can be a false alarm if another session, while the wave is open, deletes an unmerged branch that no worktree is on, or leaves behind a new branch without a commit of its own. `check --mine-git` settles it.
 
 Other things to know: if git refuses the snapshot (an unreadable file, a nested repo with no commit, `core.safecrlf`, an untracked file outside a sparse checkout), tasks run one at a time without the ownership check, and flok says so. A file with mode 0600 keeps it after a merge, but its copy in a coder's worktree has normal permissions. A coder that adds a `.gitattributes` can be blamed for files git then normalises. Two sessions that continue the same task at once would both send coders into the same folders.
 

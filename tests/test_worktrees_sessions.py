@@ -93,6 +93,22 @@ class OtherSessions(Base):
         git(self.repo, "worktree", "remove", "--force", ".claude/worktrees/o")
         self.ok("check")
 
+    def test_merged_branch_deleted(self):
+        git(self.repo, "branch", "merged", "main")
+        self.start()
+        git(self.repo, "branch", "-D", "merged")
+        self.ok("check")
+
+    def test_worktree_that_comes_and_goes_during_one_snapshot(self):
+        for command, before in (("start", []), ("check", ["start"])):
+            with self.subTest(command):
+                for step in before:
+                    self.start()
+                out = AtTheSameMoment.run_during(self, "<add -A", AtTheSameMoment.ADD, command, *(
+                    [] if before else ["--tasks", "1,2"]), then=("<write-tree", AtTheSameMoment.GO))
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                self.ok("check"), self.ok("clean")
+
     def test_branches_switched_there(self):
         other = self.other()
         self.start()
@@ -236,30 +252,30 @@ class AtTheSameMoment(Base):
 import subprocess, sys
 sys.path.insert(0, sys.argv[1])
 import worktrees
-repo, when, do, seen = sys.argv[2], sys.argv[3], sys.argv[4], []
+repo, todo = sys.argv[2], [sys.argv[n:n + 2] for n in (3, 5) if sys.argv[n]]
 real = worktrees.git
 def git(cwd, *args, **options):
-    def act():
-        if not seen and " ".join(map(str, args)).startswith(when[1:]):
-            seen.append(1)
-            subprocess.run(do, shell=True, cwd=repo, check=True, capture_output=True)
-    if when[0] == "<":
-        act()
+    def act(side):
+        if todo and todo[0][0][0] == side and " ".join(map(str, args)).startswith(todo[0][0][1:]):
+            subprocess.run(todo.pop(0)[1], shell=True, cwd=repo, check=True, capture_output=True)
+    act("<")
     out = real(cwd, *args, **options)
-    if when[0] == ">":
-        act()
+    act(">")
     return out
 worktrees.git = git
-code = worktrees.main(sys.argv[5:])
-sys.exit(code if seen else 99)
+code = worktrees.main(sys.argv[7:])
+sys.exit(99 if todo else code)
 """
     ADD = "git worktree add -q -b new .claude/worktrees/new"
     GO = "git worktree remove --force .claude/worktrees/new && git branch -D new"
 
-    def during(self, when, do, command, *extra):
-        proc = subprocess.run(
-            [sys.executable, "-c", self.RUN, str(first.SCRIPTS), str(self.repo), when, do]
+    def run_during(self, when, do, command, *extra, then=("", "")):
+        return subprocess.run(
+            [sys.executable, "-c", AtTheSameMoment.RUN, str(first.SCRIPTS), str(self.repo), when, do] + list(then)
             + self.args(command, *extra), capture_output=True, encoding="utf-8", timeout=120)
+
+    def during(self, when, do, command, *extra):
+        proc = self.run_during(when, do, command, *extra)
         self.assertNotIn("rm -rf", proc.stdout)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
@@ -366,15 +382,14 @@ class StillReported(Base):
         self.both(act, lambda: git(self.repo, "branch", "-D", "coder"), "refs/heads/coder")
 
     def test_branch_the_coder_moved_or_deleted(self):
-        tip = git(self.repo, "rev-parse", "main").strip()
-        git(self.repo, "branch", "mine")
+        tip = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "main", "-m", "only there").strip()
+        git(self.repo, "branch", "mine", tip)
 
         def restore():
             git(self.repo, "branch", "-f", "mine", tip)
 
         def move(folder):
             git(folder, "branch", "-f", "mine", "HEAD")
-        git(self.repo, "commit", "-q", "--allow-empty", "-m", "ahead of mine")
         self.both(move, restore, "refs/heads/mine")
         self.both(lambda folder: git(folder, "branch", "-D", "mine"), restore, "refs/heads/mine")
 

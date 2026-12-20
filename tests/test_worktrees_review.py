@@ -61,6 +61,13 @@ class Base(first.Base):
         git(self.repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), "vendor/s")
         return self.project / "vendor/s"
 
+    def patched(self, code):
+        """Run start for tasks 1 and 2 with something in worktrees.py replaced."""
+        return subprocess.run(
+            [sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import worktrees\n" + code
+             + "sys.exit(worktrees.main(sys.argv[2:]))", str(first.SCRIPTS)] + self.args("start", "--tasks", "1,2"),
+            capture_output=True, encoding="utf-8", timeout=120)
+
     @property
     def folds(self):
         """True if the file system treats a.txt and A.txt as one file."""
@@ -233,11 +240,12 @@ class Start(Base):
         self.assert_merged()
 
     def test_disk_errors_are_a_message(self):
-        folder = self.project / ".flok"
-        folder.mkdir()
-        folder.chmod(0o500)
-        self.addCleanup(folder.chmod, 0o700)
-        self.refused("start", "--tasks", "1,2", needles=["flok start:", ".flok"], code=2)
+        proc = self.patched("def full(*args, **options):\n    raise OSError(28, 'No space left on device', '.flok')\n"
+                            "worktrees.Path.mkdir = full\n")
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("flok start:", proc.stdout)
+        self.assertIn("disk is full", proc.stdout)
+        self.assertNotIn("Traceback", proc.stderr)
         self.assert_untouched()
 
 
@@ -393,18 +401,16 @@ class Sha256(Base):
         trees = self.start()
         self.code(trees)
         os.rename(str(trees[1] / "lib/a.txt"), str(trees[1] / "lib/A.txt"))
-        self.wave() if self.folds else self.refused("check", needles=["lib/A.txt"])
+        self.wave()
+        self.assertIn("A.txt", os.listdir(str(self.project / "lib")))
 
 
 class NearlyFull(Base):
     def test_git_error_on_a_nearly_full_disk_is_not_called_a_refusal(self):
         self.nested("vendor/empty", commit=False)
-        code = ("import collections, sys; sys.path.insert(0, sys.argv[1]); import worktrees\n"
-                "free = collections.namedtuple('usage', 'total used free')(9, 9, 1000)\n"
-                "worktrees.shutil.disk_usage = lambda path: free\n"
-                "sys.exit(worktrees.main(sys.argv[2:]))")
-        proc = subprocess.run([sys.executable, "-c", code, str(first.SCRIPTS)]
-                              + self.args("start", "--tasks", "1,2"), capture_output=True, encoding="utf-8")
+        proc = self.patched("import collections\n"
+                            "free = collections.namedtuple('usage', 'total used free')(9, 9, 1000)\n"
+                            "worktrees.shutil.disk_usage = lambda path: free\n")
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
         self.assertIn("disk is full", proc.stdout)
 

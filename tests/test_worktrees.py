@@ -54,13 +54,16 @@ def write(path, data, executable=False):
         path.chmod(0o755)
 
 
-def tree(folder):
-    """{relative path: (kind, executable, content)} of a folder, without git's
-    and flok's own folders."""
+def tree(folder, project=""):
+    """{relative path: (kind, executable, content)} of a repo, without its .git and
+    without .flok/ and .context/ in the project folder. One anywhere else is
+    listed, so that a stray one fails the comparison."""
     found = {}
     for base, folders, files in os.walk(str(folder)):
-        folders[:] = [d for d in folders if d not in (".git", ".flok", ".context")]
-        files = [f for f in files if f != ".git"]
+        if Path(base) == Path(folder):
+            folders[:] = [d for d in folders if d != ".git"]
+        if Path(base) == Path(folder) / project:
+            folders[:] = [d for d in folders if d not in (".flok", ".context")]
         for name in files:
             path = Path(base) / name
             key = str(path.relative_to(folder))
@@ -115,7 +118,7 @@ class Base(unittest.TestCase):
         write(self.task_dir / "02-architecture.md", "approved\n")
         self.write_tasks()
         self.before = self.developer_state()
-        self.files_before = tree(self.repo)
+        self.files_before = tree(self.repo, self.PREFIX)
 
     # -- helpers
 
@@ -175,7 +178,7 @@ class Base(unittest.TestCase):
 
     def assert_untouched(self):
         self.assertEqual(self.developer_state(), self.before)
-        self.assertEqual(tree(self.repo), self.files_before)
+        self.assertEqual(tree(self.repo, self.PREFIX), self.files_before)
 
     def assert_nothing_left(self):
         self.assertEqual(git(self.repo, "for-each-ref", "refs/flok"), "")
@@ -212,7 +215,7 @@ class Base(unittest.TestCase):
         return want
 
     def assert_merged(self, tasks=(1, 2)):
-        self.assertEqual(tree(self.repo), self.expected(tasks))
+        self.assertEqual(tree(self.repo, self.PREFIX), self.expected(tasks))
         self.assertEqual(self.developer_state(), self.before)
 
 
@@ -254,7 +257,7 @@ class FullWave(Base):
         pre = self.PREFIX + "/" if self.PREFIX else ""
         want[pre + "lib/c.txt"] = ("file", False, b"c\n")
         want[pre + "lib/d.txt"] = ("file", False, b"d\n")
-        self.assertEqual(tree(self.repo), want)
+        self.assertEqual(tree(self.repo, self.PREFIX), want)
         self.assertEqual(self.developer_state(), self.before)
 
     def test_developers_git_settings_and_hooks_do_not_interfere(self):
@@ -403,7 +406,7 @@ class Ownership(Base):
         self.ok("merge"), self.ok("clean")
         want = self.expected()
         want["dirty.txt"] = ("file", False, b"still typing\n")
-        self.assertEqual(tree(self.repo), want)
+        self.assertEqual(tree(self.repo, self.PREFIX), want)
 
     def test_an_owned_file_cannot_be_accepted_that_way(self):
         self.start()
@@ -490,7 +493,7 @@ class AllOrNothing(Base):
         # The developer has a file that git ignores, so the snapshot cannot see
         # it, exactly where coder 2 adds (and force-tracks) one.
         write(self.project / "assets/key.secret", "the developer's\n")
-        self.files_before = tree(self.repo)
+        self.files_before = tree(self.repo, self.PREFIX)
         trees = self.start()
         self.code(trees)
         write(trees[2] / "assets/key.secret", "coder 2's\n")
@@ -506,7 +509,7 @@ class AllOrNothing(Base):
         self.code(self.start())
         self.ok("check")
         write(self.project / "lib/a.txt", "the developer typed here\n")
-        self.files_before = tree(self.repo)
+        self.files_before = tree(self.repo, self.PREFIX)
         self.refused("merge", needles=["lib/a.txt"])
         self.assert_untouched()
 

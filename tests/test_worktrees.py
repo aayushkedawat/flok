@@ -59,9 +59,8 @@ def tree(folder):
     and flok's own folders."""
     found = {}
     for base, folders, files in os.walk(str(folder)):
-        if Path(base) == Path(folder):
-            folders[:] = [d for d in folders if d not in (".git", ".flok", ".context")]
-            files = [f for f in files if f != ".git"]
+        folders[:] = [d for d in folders if d not in (".git", ".flok", ".context")]
+        files = [f for f in files if f != ".git"]
         for name in files:
             path = Path(base) / name
             key = str(path.relative_to(folder))
@@ -488,17 +487,16 @@ class InPlace(Base):
 
 class AllOrNothing(Base):
     def test_if_one_patch_does_not_apply_nothing_is_applied(self):
+        # The developer has a file that git ignores, so the snapshot cannot see
+        # it, exactly where coder 2 adds (and force-tracks) one.
+        write(self.project / "assets/key.secret", "the developer's\n")
+        self.files_before = tree(self.repo)
         trees = self.start()
         self.code(trees)
+        write(trees[2] / "assets/key.secret", "coder 2's\n")
+        git(trees[2], "add", "-f", "assets/key.secret")
         self.ok("check")
-        # A file the snapshot cannot see (git ignores it) is where coder 2's
-        # new file has to go.
-        write(self.project / ".git/info/exclude" if not self.PREFIX else self.repo / ".git/info/exclude",
-              "assets/empty\n")
-        write(self.project / "assets/empty", "in the way\n")
-        self.before = self.developer_state()
-        self.files_before = tree(self.repo)
-        self.refused("merge", needles=["assets/empty", str(trees[2])])
+        self.refused("merge", needles=["assets/key.secret", str(trees[2])])
         self.assert_untouched()
         for path in trees.values():
             self.assertTrue(path.is_dir())

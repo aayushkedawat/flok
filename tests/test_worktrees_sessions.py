@@ -229,6 +229,61 @@ class OtherSessions(Base):
         self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 2)
 
 
+class AtTheSameMoment(Base):
+    """Another session adds or removes a worktree while a command runs."""
+
+    RUN = """
+import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import worktrees
+repo, when, do, seen = sys.argv[2], sys.argv[3], sys.argv[4], []
+real = worktrees.git
+def git(cwd, *args, **options):
+    def act():
+        if not seen and " ".join(map(str, args)).startswith(when[1:]):
+            seen.append(1)
+            subprocess.run(do, shell=True, cwd=repo, check=True, capture_output=True)
+    if when[0] == "<":
+        act()
+    out = real(cwd, *args, **options)
+    if when[0] == ">":
+        act()
+    return out
+worktrees.git = git
+code = worktrees.main(sys.argv[5:])
+sys.exit(code if seen else 99)
+"""
+    ADD = "git worktree add -q -b new .claude/worktrees/new"
+    GO = "git worktree remove --force .claude/worktrees/new && git branch -D new"
+
+    def during(self, when, do, command, *extra):
+        proc = subprocess.run(
+            [sys.executable, "-c", self.RUN, str(first.SCRIPTS), str(self.repo), when, do]
+            + self.args(command, *extra), capture_output=True, encoding="utf-8", timeout=120)
+        self.assertNotIn("rm -rf", proc.stdout)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_at_every_command(self):
+        refs = "for-each-ref --format=%(objectname) %(refname)"
+        for when in ("<add -A", ">add -A", "<write-tree", "<" + refs, ">" + refs):
+            for do in (self.ADD, self.GO):
+                for command, before in (("start", []), ("check", ["start"]), ("merge", ["start", "check"]),
+                                        ("clean", ["start"])):
+                    with self.subTest(when=when, do=do.split()[2], command=command):
+                        # A failed case must not spoil the next one.
+                        self.run_wt("clean", "--discard", "1", "--discard", "2"), self.run_wt("check", "--mine-git")
+                        subprocess.run(self.GO, shell=True, cwd=str(self.repo), capture_output=True)
+                        if do == self.GO:
+                            subprocess.run(self.ADD, shell=True, cwd=str(self.repo), check=True, capture_output=True)
+                        arguments = {"start": ["--tasks", "1,2"]}
+                        for step in before:
+                            self.ok(step, *arguments.get(step, []))
+                        self.during(when, do, command, *arguments.get(command, []))
+                        if command != "clean":
+                            self.ok("clean")
+                        self.assertEqual(git(self.repo, "for-each-ref", "refs/flok"), "")
+
+
 class Ordinary(Base):
     def test_fetch(self):
         clone = self.upstream()

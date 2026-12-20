@@ -16,8 +16,9 @@ While it is on, it blocks:
   - git push to main or master (by name, by refspec, a bare push from that
     branch, --all, --mirror);
   - any force push (-f, --force, --force-with-lease, +refspec);
-  - a push from a coder's worktree (.flok/worktrees/) or of refs/flok/: flok's
-    snapshots can hold the developer's untracked files, such as a .env;
+  - a push from a coder's worktree (.flok/worktrees/), of refs/flok/, or of a
+    branch or commit that contains a snapshot: flok's snapshots can hold the
+    developer's untracked files, such as a .env;
   - git reset --hard when HEAD has commits that are on no remote;
   - a recursive rm of anything outside the repo;
   - Write or Edit of a file outside the repo.
@@ -45,6 +46,8 @@ import sys
 PROTECTED = ("main", "master")
 # Where scripts/worktrees.py keeps its snapshots.
 SNAPSHOTS = "refs/flok/"
+# The author it gives them.
+SNAPSHOT_AUTHOR = "<flok@localhost>"
 # Shell words that can stand in front of a command.
 KEYWORDS = ("!", "{", "then", "do", "else", "if", "elif", "while", "until")
 # Programs that run the command given after them, with their options that take
@@ -419,7 +422,32 @@ def is_snapshot(ref, directory):
     return bool(full) and full.startswith(SNAPSHOTS)
 
 
-def check_push(args, directory, shown):
+def holds_snapshot(rev, directory, git_dir):
+    """True if pushing `rev` would send a snapshot commit, whatever its name."""
+    # Only commits on no remote are read: the others are out already.
+    return bool(git(directory, *(git_dir + [
+        "log", "-1", "--format=%H", "--fixed-strings", "--author=" + SNAPSHOT_AUTHOR,
+        "--not", "--remotes", "--not", "--end-of-options", rev, "--"])))
+
+
+def configured_refspecs(remote, directory, git_dir):
+    """What a push without refspecs sends because of remote.<name>.push or
+    remote.<name>.mirror. Without a name: of every remote."""
+    out = git(directory, *(git_dir + ["config", "--get-regexp", r"^remote\..*\.(push|mirror)$"])) or ""
+    found = []
+    for line in out.splitlines():
+        key, _, value = line.partition(" ")
+        name, _, what = key[len("remote."):].rpartition(".")
+        if remote is None or name == remote:
+            if what == "push":
+                found.append(value)
+            elif value.lower() in ("", "true", "yes", "on", "1"):
+                found.append("refs/*:refs/*")
+    return found
+
+
+def check_push(args, directory, shown, git_dir=()):
+    git_dir = list(git_dir)
     if "/.flok/worktrees/" in directory.replace(os.sep, "/") + "/":
         raise Block(
             "`%s` pushes from a coder's worktree. Its starting commit is a snapshot that can hold "
@@ -455,13 +483,22 @@ def check_push(args, directory, shown):
         positional.append(arg)
 
     refspecs = positional[1:]
+    leaks = (
+        "`%s` pushes flok's snapshots (refs/flok/). They can hold the developer's untracked "
+        "files, so they never leave this machine. Push the task's own branch by name." % shown
+    )
+    if not refspecs:
+        for spec in configured_refspecs(positional[0] if positional else None, directory, git_dir):
+            if any(is_snapshot(side, directory) for side in spec.lstrip("+").split(":") if side):
+                raise Block(leaks)
+    for spec in refspecs or ["HEAD"]:
+        source = spec.lstrip("+").split(":")[0]
+        if source and "*" not in source and holds_snapshot(source, directory, git_dir):
+            raise Block(leaks)
     targets = []
     for spec in refspecs:
         if any(is_snapshot(side, directory) for side in spec.lstrip("+").split(":") if side):
-            raise Block(
-                "`%s` pushes flok's snapshots (refs/flok/). They can hold the developer's untracked "
-                "files, so they never leave this machine. Push the task's own branch by name." % shown
-            )
+            raise Block(leaks)
         if spec.startswith("+"):
             raise Block(
                 "`%s` is a force push (the + in front of the refspec). flok never rewrites "
@@ -497,8 +534,12 @@ def check_reset(args, directory, shown):
 
 def check_git(words, directory, shown):
     args = words[1:]
+    git_dir = []
     while args:
         arg = args[0]
+        if arg.startswith("--git-dir"):
+            value = arg.partition("=")[2] if "=" in arg else (args[1] if len(args) > 1 else "")
+            git_dir = ["--git-dir=" + resolve(value, directory)] if value else []
         if arg == "-C" and len(args) > 1:
             directory = resolve(args[1], directory)
             args = args[2:]
@@ -511,7 +552,7 @@ def check_git(words, directory, shown):
     if not args:
         return
     if args[0] == "push":
-        check_push(args[1:], directory, shown)
+        check_push(args[1:], directory, shown, git_dir)
     elif args[0] == "reset":
         check_reset(args[1:], directory, shown)
 

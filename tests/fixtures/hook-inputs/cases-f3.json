@@ -1,0 +1,256 @@
+{
+  "about": "Hook inputs for milestone F3: calls made in or about a coder's worktree, and pushes of the snapshot refs under refs/flok/. Same shape as cases.json; run by tests/test_guard_f3.py, which adds a worktree at .flok/worktrees/demo/t1.",
+  "cases": [
+    {
+      "name": "worktree: push to main after cd",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "cd \"{{REPO}}/.flok/worktrees/demo/t1\" && git push origin HEAD:main"
+        }
+      }
+    },
+    {
+      "name": "worktree: push to main from inside",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin main"
+        }
+      },
+      "setup": {
+        "cwd": ".flok/worktrees/demo/t1",
+        "project_dir": true
+      }
+    },
+    {
+      "name": "worktree: force push with -C",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git -C \"{{REPO}}/.flok/worktrees/demo/t1\" push --force origin feature"
+        }
+      }
+    },
+    {
+      "name": "worktree: reset --hard drops the snapshot",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git reset --hard HEAD~1"
+        }
+      },
+      "setup": {
+        "cwd": ".flok/worktrees/demo/t1",
+        "project_dir": true
+      }
+    },
+    {
+      "name": "worktree: rm -rf outside the repo",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "rm -rf ../../../../../outside"
+        }
+      },
+      "setup": {
+        "cwd": ".flok/worktrees/demo/t1",
+        "project_dir": true
+      }
+    },
+    {
+      "name": "worktree: write outside the repo",
+      "expect": "block",
+      "input": {
+        "tool_name": "Write",
+        "tool_input": {
+          "file_path": "../../../../../outside/x.txt",
+          "content": "x"
+        }
+      },
+      "setup": {
+        "cwd": ".flok/worktrees/demo/t1",
+        "project_dir": true
+      }
+    },
+    {
+      "name": "worktree: any push, HEAD is a snapshot of untracked files",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin HEAD:refs/heads/topic"
+        }
+      },
+      "setup": {
+        "cwd": ".flok/worktrees/demo/t1",
+        "project_dir": true
+      }
+    },
+    {
+      "name": "worktree: any push after cd",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "cd \"{{REPO}}/.flok/worktrees/demo/t1\" && git push origin HEAD:topic"
+        }
+      }
+    },
+    {
+      "name": "worktree: any push with -C",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git -C \"{{REPO}}/.flok/worktrees/demo/t1\" push origin HEAD:topic"
+        }
+      }
+    },
+    {
+      "name": "flok ref by name",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin refs/flok/demo/base"
+        }
+      }
+    },
+    {
+      "name": "flok ref to a branch",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin refs/flok/demo/base:refs/heads/topic"
+        }
+      }
+    },
+    {
+      "name": "flok ref, short form",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin flok/../x refs/flok/demo/t1:topic"
+        }
+      }
+    },
+    {
+      "name": "flok refs by pattern",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin 'refs/flok/*:refs/flok/*'"
+        }
+      }
+    },
+    {
+      "name": "every ref by pattern",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin 'refs/*:refs/*'"
+        }
+      }
+    },
+    {
+      "name": "onto a flok ref",
+      "expect": "block",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin HEAD:refs/flok/demo/base"
+        }
+      }
+    },
+    {
+      "name": "worktree: analyze after cd",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "cd \"{{REPO}}/.flok/worktrees/demo/t1\" && flutter analyze"
+        }
+      }
+    },
+    {
+      "name": "worktree: git status with -C",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git -C \"{{REPO}}/.flok/worktrees/demo/t1\" status --short"
+        }
+      }
+    },
+    {
+      "name": "worktree: rm -rf of its own build folder",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "rm -rf build"
+        }
+      },
+      "setup": {
+        "cwd": ".flok/worktrees/demo/t1",
+        "project_dir": true
+      }
+    },
+    {
+      "name": "worktree: write by absolute path",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Write",
+        "tool_input": {
+          "file_path": "{{REPO}}/.flok/worktrees/demo/t1/lib/a.dart",
+          "content": "x"
+        }
+      }
+    },
+    {
+      "name": "worktree: write from inside",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Write",
+        "tool_input": {
+          "file_path": "lib/a.dart",
+          "content": "x"
+        }
+      },
+      "setup": {
+        "cwd": ".flok/worktrees/demo/t1",
+        "project_dir": true
+      }
+    },
+    {
+      "name": "a task branch named flok/ is not a flok ref",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin flok/user-auth"
+        }
+      }
+    },
+    {
+      "name": "a task branch by full name",
+      "expect": "allow",
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git push origin refs/heads/flok/user-auth"
+        }
+      }
+    }
+  ]
+}

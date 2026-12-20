@@ -30,3 +30,22 @@ Two more reasons the orchestrator belongs in the main session:
 | §4 retry loops | §4, same limit of 3 |
 | §5 delegating via the Task tool | §5, dispatching with the Agent tool as `flok:flok-<name>` |
 | §6 tone | §6 |
+
+## Parallel coders (F3)
+
+Checked 20 Dec 2026 with Claude Code 2.1.353, in the docs and by experiment.
+
+| Question | Answer | Basis |
+| --- | --- | --- |
+| Do several Agent calls in one message run at the same time? | Yes, in the background and in the foreground (`run_in_background: false`, headless `claude -p`) | Experiment: two `flok:flok-coder` agents started 2.3 s apart and ran together for about 12 s |
+| Does the session wait for them? | In the foreground, yes. In the background the call returns at once and the report arrives later, so §8 tells the orchestrator to count the reports. Background is the default when nothing is set | Experiment; docs, sub-agents page |
+| Does a subagent's `cd` last? | No. The next Bash call starts in the project folder again | Experiment |
+| What `cwd` does a hook see for a coder in a worktree? | The project folder, on every call, with `CLAUDE_PROJECT_DIR` the same. The hook runs before the command's own `cd` | Experiment; the docs are silent |
+| Does the hook input name the subagent? | Yes: `agent_id` and `agent_type`, `flok:flok-coder` for ours. The main session's calls have neither. It names the kind of agent, not its task, so the hook cannot check ownership | Experiment and docs |
+| What is refused without asking in a headless run? | `cd <folder> && git ...`. `cd <folder> && flutter ...` is allowed when `flutter` is. Coders use `git -C` | Experiment |
+
+**Why not `isolation: worktree`?** Claude Code can give a subagent a worktree itself, but it starts from the default branch or `HEAD`. It would miss the developer's uncommitted work and, because flok does not commit before the ship stage, the result of the previous wave.
+
+**Why inside the repo?** The guard blocks writes outside it. The folder hides itself with a `.gitignore` that holds `*`, so neither the project's `.gitignore` nor `.git/info/exclude` is touched.
+
+**Where a wave's state lives.** In `.flok/worktrees/<task>/wave.json`, written only by `scripts/worktrees.py`. `status.json` has no new key: two writers would overwrite each other, and task folders made by F2 keep working.

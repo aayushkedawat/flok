@@ -1,5 +1,5 @@
 {
-  "description": "flok guard: while a flok task is active, blocks pushes to main or master, force pushes, hard resets that would drop unpushed commits, and deletes or writes outside the repo.",
+  "description": "flok guard: while a flok task is active, blocks pushes to main or master, force pushes, hard resets that would drop unpushed commits, pushes of flok's snapshots, and deletes or writes outside the repo.",
   "hooks": {
     "PreToolUse": [
       {

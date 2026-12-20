@@ -1,0 +1,18 @@
+{
+  "task": "2026-12-20-voices",
+  "title": "Loud and quiet greetings",
+  "created": "2026-12-20",
+  "stage": "architecture_approved",
+  "pending_approval": null,
+  "coder_progress": { "total": 3, "done": 0 },
+  "last_review": null,
+  "retry_count": 0,
+  "retry_limit": 3,
+  "checks": [],
+  "history": [
+    { "at": "2026-12-20T09:00:00+05:30", "from": "brief_created", "to": "prd_drafted", "note": "seeded" },
+    { "at": "2026-12-20T09:05:00+05:30", "from": "prd_drafted", "to": "prd_approved", "note": "seeded" },
+    { "at": "2026-12-20T09:10:00+05:30", "from": "prd_approved", "to": "architecture_drafted", "note": "seeded" },
+    { "at": "2026-12-20T09:15:00+05:30", "from": "architecture_drafted", "to": "architecture_approved", "note": "seeded" }
+  ]
+}

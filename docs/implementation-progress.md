@@ -1,5 +1,138 @@
 # Implementation progress
 
+## F3: task file ownership and parallel coders in worktrees
+
+Status: **COMPLETED** on branch `flok-f3`, 20 Dec 2026, not merged. Spec: `docs/milestones/F3.md`. **GitHub CI is outstanding**: the account's billing limit blocks it, so its steps were run locally instead (below).
+
+### Done when
+
+| Line | Result | Evidence |
+| --- | --- | --- |
+| Two tasks run in parallel on the Flutter fixture with no conflicts, and the merged build passes | Pass | Smoke run below: both coders dispatched in one message, 23.2 s of overlap, build, test and lint passed on the merged tree |
+| A coder that edits a file it does not own is caught by the script, not by an agent | Pass | `tests/test_worktrees.py`, class `Ownership`: in the worktree, committed there, and in the main tree. Not seen live: no coder strayed in the smoke run |
+| The developer's uncommitted work is untouched in every tested outcome | Pass | `tests/test_worktrees.py`: files, index, branch, stash, log and git config compared after start, check, merge, failure, clean, and a kill at every step. Smoke run: staged, unstaged and untracked files unchanged |
+| F1 and F2 tests still pass, unedited | Pass | `git diff main` is empty for every test file that existed before F3 |
+| The CI steps pass from a fresh clone | Pass locally | Table under "CI steps, run locally" |
+| README and this entry | Done | `README.md`, "File ownership and waves" |
+
+### Tests first
+
+The acceptance tests were committed before any implementation (55a4f58). Against F2's code plus the tests: 159 tests, 109 failures and 4 errors (subtests are counted one by one), all in the new files.
+
+**One acceptance test file was corrected, with approval, on 20 Dec 2026** (bae3a42, 93561e9), after `scripts/worktrees.py` was written and 47 of its 50 tests passed:
+
+- The helper that compares the main tree before and after skipped `.flok/` and `.context/` only at the repo root, so with the project in a subfolder it compared flok's own files. It now skips them in the project folder the test uses, and nowhere else: a stray one fails.
+- "If one patch does not apply" blocked a file through `.git/info/exclude`, which worktrees share, so merge refused earlier for another reason. It now uses a git-ignored file of the developer's where a coder force-adds one. What the test requires is the same.
+
+### CI steps, run locally
+
+Both steps of `.github/workflows/tests.yml`, from a fresh clone:
+
+| System | Python | Unit tests | Contract examples |
+| --- | --- | --- | --- |
+| Linux (Docker `python:3.9`) | 3.9.25 | 159 pass | ok |
+| Linux (Docker `python:3`) | 3.15.3 | 159 pass | ok |
+| macOS | 3.9.6 | 159 pass | ok |
+| macOS (`uv`) | 3.15.2 | 159 pass | ok |
+
+The containers are Debian, not the Ubuntu images the workflow names.
+
+### Smoke test
+
+`bash tests/smoke_f3.sh`, 20 Dec 2026, macOS, Claude Code 2.1.353, Flutter 3.47.7, on the subscription sign-in (the script checks this), code at bd8bfef. One run, passed first time, 13 minutes.
+
+```
+coder dispatches per message: [2, 1]
+coder 1 and 2 overlapped for 23.2 s; hook cwd seen: ['.../tiny-flutter']
+written by the two coders: [['.flok/worktrees/2026-12-20-voices/t1/lib/shout.dart'], ['.flok/worktrees/2026-12-20-voices/t2/lib/whisper.dart']]
+order: both coders stopped, check, merge, third coder
+last check run: {'build': 'passed', 'test': 'passed', 'lint': 'passed'} stage: review_approved
+flutter analyze and flutter test pass on the merged project
+PASS
+```
+
+Order of the main session's calls: `tasks.py`, `start 1,2`, two coders, `check`, `merge`, `clean`, `run_checks.py`, `tasks.py`, `start 3`, one coder, `check`, `clean`, `run_checks.py`, Tester, Reviewer. It stopped at `review_approved` and asked before shipping.
+
+flok did not write to `~/.agentkit`: `events.py` was denied in the session and never ran.
+
+### Choices that differ from the spec (approved in the plan, or asked for at approval)
+
+| Spec | What was built |
+| --- | --- |
+| Every fix round in the main tree | An ownership failure is repaired in the same worktree, because nothing is merged yet. Rounds after a merge run in the main tree |
+| A `wave` key in `status.json` if needed | Not needed. `scripts/worktrees.py` keeps `.flok/worktrees/<task>/wave.json` |
+| Worktrees hidden through `.git/info/exclude` | A `.gitignore` with `*` inside `.flok/worktrees/` |
+| The breakdown checked before approval | The table is in the architecture draft; `03-tasks.md` is a copy, checked with `--against` |
+| All or nothing | Also `merge --without <n>` for a blocked task; its work stays until the developer lets it go |
+| Static cases in `tests/test_static.py` | In `tests/test_static_f3.py`, so that the F1 file stays unedited |
+| Guard changed only if a worktree needs it | It now blocks pushes of `refs/flok/` and any push from a coder's worktree, because snapshots can hold an untracked `.env` |
+| (not in the spec) | `.context/` and `.flok/` are left out of snapshots and worktrees; coders get absolute paths |
+| (not in the spec) | The install command is not run in worktrees of Python projects: `pip install -e .` would point the developer's environment at a folder that is then deleted |
+
+### Findings for the PR description
+
+In `docs/orchestrator.md`, "Parallel coders (F3)": parallel Agent calls, what `cwd` a hook sees, the subagent's name in the hook input, and why `isolation: worktree` was not used.
+
+### Not done, and limits
+
+- **Not merged.** That is yours.
+- **Tested by script only, not in a live session:** `NEEDS_CHANGE`, a coder that fails or is stopped, and background coders. (A failed ownership check with its repair, and resuming mid-wave, were seen live in the review, below.) The scripts under them are unit-tested; what the orchestrator does with them is text in `commands/flok.md` §8.
+- **A change to a file git ignores is not seen**, and coder A writing coder B's own file inside B's worktree looks like B's work.
+- **Snapshot contents stay in `.git/objects`** after the refs are deleted, unreachable, until git tidies up. The README says how to avoid or remove them.
+- **The guard sees only a flok session.** A `git push --mirror` typed in the developer's own terminal during a wave would send the snapshots.
+- **Checks in a worktree are the coder's own.** The run that counts is the one on the merged tree.
+- The smoke session had 12 refused calls, most of them compound shell commands. None stopped a coder: both got through with plain ones.
+
+### Review fixes (20 Dec 2026)
+
+An independent review of 857e6ea found two reasons not to merge and a list of follow-ups. All were fixed or written down as limits. Tests first: d0a6ea9, 75 failures and 2 errors, in new files (`tests/test_*_review.py`). No test file that existed before was edited.
+
+| Finding | Now |
+| --- | --- |
+| `--mine` did not take a path outside the project folder (monorepo) | Takes the path the message prints, anywhere in the repo, and folders and absolute paths. Files of another flok project in the repo are no alarm |
+| An edit inside a submodule or nested repo passed the check | Named, with the command that puts it back. A repo git cannot look into is reported instead of "passed". Nothing is written to the inner repo |
+| A blank line in the table dropped tasks; `Files touched` turned ownership off; a folder without `/` was accepted | Errors that say what to write |
+| `start` had no way on if git refused the snapshot; a full disk gave a traceback | Code 3 with the cause, then one task at a time without the check, and flok says so. A full disk is code 2 with a message |
+| `commands/flok.md` left gaps | Row of a left-out task, `coding_done`, every code of `start`, partial work in a wave of one |
+| False alarms: `readme.md` for `README.md`, case-only renames, symlinked folders | Accepted; a case-only rename arrives in the main tree |
+| `clean` then `start` accepted a stray edit | The next `start` is refused until the edit is put back or accepted |
+| Modes, refs shared between checkouts, a kill during `clean`, `skip-worktree` files | Mode kept; refs per checkout and project; `clean` resumes; refused before merging |
+| The guard let a snapshot through by hash or with `--git-dir` | Blocked, also through a branch that contains one or a `remote.<name>.push` or `mirror` setting |
+| A coder's branches, tags, git config and `status.json` edits were not seen | Reported by `check` |
+
+**Evidence**, code at ee0c4b8. Both CI steps from a fresh clone, 212 tests: Linux (Docker) Python 3.9.25 and 3.15.3, one test skipped because it needs a file system that ignores letter case; macOS Python 3.9.6 and 3.15.2. The review's probes were run again on macOS: 45 waves with random kills, a full disk at each step, about two dozen git settings and filters, the five procedure cases. They found two mistakes in the fixes (sha256 repos, a nearly full disk), fixed in 95a65be.
+
+**Live runs, by the reviewer, before these fixes:** a stray edit planted by a hook was caught by the script, undone by the coder, and the wave merged; a wave cut off half way was resumed and finished. No new live run was made after the fixes: the orchestrator's steps for an ordinary wave are the same, and its writes to `status.json` in those transcripts are ones the new check allows.
+
+**Left as it is, and written down in the README under "Limits":** files git ignores, `skip-worktree` files in the ownership check, `.git/hooks` and `.git/info/exclude`, branches and config of inner repos, a coder's added history entry in `status.json`, two sessions on one task. Not in the README:
+
+- The refusal after an unsettled change belongs to its task folder. Another flok task in the same project does not know of it.
+- A push with `--tags` can send a tag a coder put on a snapshot. `check` reports the tag first. The guard does not read a `GIT_DIR=` in front of a command.
+- `tasks.py` refuses statuses such as `done ✅` and ranges such as `1-2` in old tables, with a message. Patterns such as `{a,b}.txt` are taken as file names.
+- A file a coder creates outside a sparse checkout fails the check with git's own message.
+- Windows: `scripts/worktrees.py` needs `fcntl`, as before.
+
+### Recheck fixes (20 Dec 2026)
+
+A second independent check, of 3b04c79, found one reason not to merge: a commit, or a new or removed worktree, in any other worktree of the repo stopped the wave, also if that folder was ignored or outside the project. It came in with 25e52a1. Tests first (6744ee4, and two later test commits), in new files: `tests/test_worktrees_sessions.py`, `tests/test_tasks_sessions.py`. No test file that existed before was edited.
+
+| Finding | Now |
+| --- | --- |
+| Other sessions' commits, edits and worktrees stop the wave | Every worktree flok did not make is left out of the snapshot and the check, at any depth, ignored or not, with the branches it is on. A task cannot own a file in one |
+| Tags from a fetch, `vscode-merge-base` and the like, a stash made elsewhere | No alarm. What that gives up is in the README under "Limits" |
+| The put-back command could overwrite or delete another session's work | Never printed for a path in such a worktree. The list is read again after each snapshot, and the folder itself is looked at, because a session can add a worktree while flok looks |
+| `rm -- <folder>` for a new repo did not work | No command at all for a whole repo: the message names it and the developer moves or removes it. `commands/flok.md` says the orchestrator never deletes one |
+| `clean --discard` failed if git refused the snapshot | The wave is closed. The next `start` looks at the main tree first, and is refused until it can |
+| `coder_progress` written during a wave; a `Profile` column in an old table | Accepted |
+
+**Evidence.**
+
+- Both CI steps from a fresh clone of 4a3f141, 250 tests: Linux (Docker, `--init`) Python 3.9.25 and 3.15.3, one test skipped there because it needs a file system that ignores letter case; macOS Python 3.9.6 and 3.15.2. The last code change (3d694bb, no delete command) was run in full from a fresh clone on macOS 3.9.6 only.
+- The recheck's probe of other sessions: every case that was refused now passes, and the wave merges while the other session keeps editing or committing.
+- 45 waves with 324 random kills: none lost anything.
+- 25 waves next to a session that commits, stashes and adds or removes worktrees without a pause: all went through. The same with random kills on top, 37 waves: 11 were refused over a worktree or branch that came or went at that moment, at dozens of changes a second. Nothing was lost or merged in them; `--mine` or `--mine-git` settles it.
+- The recheck's live run of `tests/smoke_f3.sh` passed on 3b04c79 (22.6 s overlap). There was no live run after these fixes.
+
 ## F2: stack profiles, orchestrator-run checks and guard hooks
 
 Status: **COMPLETED** on branch `flok-f2`, 19 Dec 2026. PR #2 open against `main`, not merged. Spec: `docs/milestones/F2.md`.

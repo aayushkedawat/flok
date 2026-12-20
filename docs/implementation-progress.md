@@ -112,6 +112,27 @@ An independent review of 857e6ea found two reasons not to merge and a list of fo
 - A file a coder creates outside a sparse checkout fails the check with git's own message.
 - Windows: `scripts/worktrees.py` needs `fcntl`, as before.
 
+### Recheck fixes (20 Dec 2026)
+
+A second independent check, of 3b04c79, found one reason not to merge: a commit, or a new or removed worktree, in any other worktree of the repo stopped the wave, also if that folder was ignored or outside the project. It came in with 25e52a1. Tests first (6744ee4, and two later test commits), in new files: `tests/test_worktrees_sessions.py`, `tests/test_tasks_sessions.py`. No test file that existed before was edited.
+
+| Finding | Now |
+| --- | --- |
+| Other sessions' commits, edits and worktrees stop the wave | Every worktree flok did not make is left out of the snapshot and the check, at any depth, ignored or not, with the branches it is on. A task cannot own a file in one |
+| Tags from a fetch, `vscode-merge-base` and the like, a stash made elsewhere | No alarm. What that gives up is in the README under "Limits" |
+| The put-back command could overwrite or delete another session's work | Never printed for a path in such a worktree. The list is read again after each snapshot, and the folder itself is looked at, because a session can add a worktree while flok looks |
+| `rm -- <folder>` for a new repo did not work | No command at all for a whole repo: the message names it and the developer moves or removes it. `commands/flok.md` says the orchestrator never deletes one |
+| `clean --discard` failed if git refused the snapshot | The wave is closed. The next `start` looks at the main tree first, and is refused until it can |
+| `coder_progress` written during a wave; a `Profile` column in an old table | Accepted |
+
+**Evidence.**
+
+- Both CI steps from a fresh clone of 4a3f141, 250 tests: Linux (Docker, `--init`) Python 3.9.25 and 3.15.3, one test skipped there because it needs a file system that ignores letter case; macOS Python 3.9.6 and 3.15.2. The last code change (3d694bb, no delete command) was run in full from a fresh clone on macOS 3.9.6 only.
+- The recheck's probe of other sessions: every case that was refused now passes, and the wave merges while the other session keeps editing or committing.
+- 45 waves with 324 random kills: none lost anything.
+- 25 waves next to a session that commits, stashes and adds or removes worktrees without a pause: all went through. The same with random kills on top, 37 waves: 11 were refused over a worktree or branch that came or went at that moment, at dozens of changes a second. Nothing was lost or merged in them; `--mine` or `--mine-git` settles it.
+- The recheck's live run of `tests/smoke_f3.sh` passed on 3b04c79 (22.6 s overlap). There was no live run after these fixes.
+
 ## F2: stack profiles, orchestrator-run checks and guard hooks
 
 Status: **COMPLETED** on branch `flok-f2`, 19 Dec 2026. PR #2 open against `main`, not merged. Spec: `docs/milestones/F2.md`.

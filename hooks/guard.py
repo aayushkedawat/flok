@@ -16,6 +16,8 @@ While it is on, it blocks:
   - git push to main or master (by name, by refspec, a bare push from that
     branch, --all, --mirror);
   - any force push (-f, --force, --force-with-lease, +refspec);
+  - a push from a coder's worktree (.flok/worktrees/) or of refs/flok/: flok's
+    snapshots can hold the developer's untracked files, such as a .env;
   - git reset --hard when HEAD has commits that are on no remote;
   - a recursive rm of anything outside the repo;
   - Write or Edit of a file outside the repo.
@@ -41,6 +43,8 @@ import subprocess
 import sys
 
 PROTECTED = ("main", "master")
+# Where scripts/worktrees.py keeps its snapshots.
+SNAPSHOTS = "refs/flok/"
 # Shell words that can stand in front of a command.
 KEYWORDS = ("!", "{", "then", "do", "else", "if", "elif", "while", "until")
 # Programs that run the command given after them, with their options that take
@@ -403,7 +407,24 @@ def strip_prefix(words):
 
 # ----------------------------------------------------------------- the rules
 
+def is_snapshot(ref, directory):
+    """True if a side of a refspec names flok's snapshots under refs/flok/."""
+    if "*" in ref:
+        start = ref.split("*")[0]
+        return start.startswith(SNAPSHOTS) or SNAPSHOTS.startswith(start)
+    if ref.startswith(SNAPSHOTS):
+        return True
+    # `flok/x/base` is also short for refs/flok/x/base, if no branch has it.
+    full = git(directory, "rev-parse", "--symbolic-full-name", ref) if ref.startswith("flok/") else None
+    return bool(full) and full.startswith(SNAPSHOTS)
+
+
 def check_push(args, directory, shown):
+    if "/.flok/worktrees/" in directory.replace(os.sep, "/") + "/":
+        raise Block(
+            "`%s` pushes from a coder's worktree. Its starting commit is a snapshot that can hold "
+            "the developer's untracked files, so nothing is ever pushed from there." % shown
+        )
     positional = []
     skip = False
     for arg in args:
@@ -436,6 +457,11 @@ def check_push(args, directory, shown):
     refspecs = positional[1:]
     targets = []
     for spec in refspecs:
+        if any(is_snapshot(side, directory) for side in spec.lstrip("+").split(":") if side):
+            raise Block(
+                "`%s` pushes flok's snapshots (refs/flok/). They can hold the developer's untracked "
+                "files, so they never leave this machine. Push the task's own branch by name." % shown
+            )
         if spec.startswith("+"):
             raise Block(
                 "`%s` is a force push (the + in front of the refspec). flok never rewrites "

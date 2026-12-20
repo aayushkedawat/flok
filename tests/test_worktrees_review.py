@@ -372,7 +372,7 @@ class Merge(Base):
                 write(self.project / "lib/a.txt", "only on this machine\n")
                 before = tree(self.repo)
                 self.ok("check", "--mine-git")
-                self.refused("merge", needles=["lib/a.txt", "git update-index --no-" + flag, str(trees[1])])
+                self.refused("merge", needles=["lib/a.txt", "update-index --no-" + flag, str(trees[1])])
                 self.assertEqual(tree(self.repo), before)
                 self.assertEqual(self.phase(), "checked")
                 self.ok("clean", "--discard", "1", "--discard", "2")

@@ -29,9 +29,10 @@ status  Says where the wave is and which command comes next. Changes nothing.
 Exit codes:
   0  done
   1  refused: the check failed, the results do not apply, or work would be lost
-  2  wrong use: wrong order, unknown task, or something unreadable
-  3  worktrees (or, for one task, the check) are not possible here; the
-     message says what to do instead
+  2  wrong use: wrong order, unknown task, something unreadable or a full disk;
+     the message says what to do, then the same command can be run again
+  3  worktrees (or, for one task, the check) are not possible here, or git
+     refused to make them; the message says what to do instead
 
 The developer's branch, commits, index and stash are never written. A snapshot
 is made with a temporary index and held by a ref under refs/flok/<task>/. It
@@ -67,7 +68,7 @@ import tasks as breakdown  # noqa: E402
 OK, REFUSED, WRONG, NOT_HERE = range(4)
 # The Bash tool stops a call after at most 600 seconds.
 INSTALL_LIMIT = 540
-NO_SHA = "0" * 40
+AGAIN = "\nThe disk is full. Free some space, then run the same command again."
 LINK, REPO_IN_REPO = "120000", "160000"
 
 
@@ -79,6 +80,10 @@ class Stop(Exception):
 
 class GitError(Exception):
     pass
+
+
+def disk_full(error):
+    return "No space left on device" in str(error) or "Disk quota exceeded" in str(error)
 
 
 def step(name):
@@ -196,7 +201,6 @@ class Wave(object):
         slug = re.sub(r"[^A-Za-z0-9_-]+", "-", self.task_dir.name).strip("-")
         if slug != self.task_dir.name:
             slug += "-" + hashlib.sha256(os.fsencode(self.task_dir.name)).hexdigest()[:8]
-        self.refs = "refs/flok/%s/" % slug.lstrip("-")
         self.data = None
         try:
             self.data = json.loads(self.file.read_text(encoding="utf-8"))
@@ -210,6 +214,16 @@ class Wave(object):
         self.prefix = ""
         if self.top and self.top != self.project:
             self.prefix = str(self.project.relative_to(self.top)) + "/"
+        # Linked worktrees share their refs, and two projects in one repo do
+        # too: a task folder of the same name there must not meet this one.
+        place = [self.prefix]
+        if self.top:
+            own, common = (os.path.realpath(os.path.join(str(self.top), maybe(self.top, "rev-parse", option)))
+                           for option in ("--git-dir", "--git-common-dir"))
+            place.append("" if own == common else os.path.basename(own))
+        if any(place):
+            slug += "-" + hashlib.sha256(os.fsencode("\0".join(place))).hexdigest()[:8]
+        self.refs = "refs/flok/%s/" % slug.lstrip("-")
 
     def save(self, **keys):
         self.data = dict(self.data or {}, **keys)
@@ -312,6 +326,7 @@ def describe(wave):
         "checked": "run clean" if wave.data["mode"] == "in-place" else "run merge",
         "merging": "merge was interrupted: run merge again to finish it",
         "merged": "run clean",
+        "cleaning": "clean was interrupted: run clean again to finish it",
     }
     return "The wave with tasks %s is in phase `%s`; next: %s." % (
         wave.names(), wave.phase, nexts[wave.phase])
@@ -351,18 +366,42 @@ def start(wave, numbers, in_place):
 
     wave.folder.mkdir(parents=True, exist_ok=True)
     ignore = wave.all / ".gitignore"
-    if not ignore.exists():
+    if not ignore.exists() or ignore.read_text() != "*\n":
         ignore.write_text("*\n")
     step("folder")
     wave.save(v=1, phase="starting", mode=mode, tasks=numbers, started={}, results={})
     step("recorded")
+    try:
+        prepare(wave, numbers, mode)
+    except GitError as error:
+        if disk_full(error):
+            raise
+        remove(wave)
+        raise Stop(NOT_HERE, "git refused, so this wave cannot start here: %s\nNo coder was started and the main "
+                             "tree is untouched. Fix the cause and run start again, or run the tasks one at a "
+                             "time in the main tree. If it was one task already, its files cannot be checked: "
+                             "say that its ownership was not checked." % error)
+    step("running")
+    return print_wave(wave)
 
+
+def prepare(wave, numbers, mode):
+    """Snapshot, worktrees and install. Raises GitError if git refuses one."""
     base = wave.main_tree()
     commit = wave.hold("main", base, maybe(wave.top, "rev-parse", "-q", "--verify", "HEAD") or None)
     git(wave.top, "update-ref", wave.refs + "base", commit)
     step("snapshot")
     if mode == "worktrees":
+        flagged = [f for f in hidden(wave) if any(
+            t.owns(wave.local(f)) for t in wave.table()[0] if t.number in numbers and wave.local(f) is not None)]
+        if flagged:
+            remove(wave)
+            raise Stop(NOT_HERE, hidden_message(wave, flagged) + "\nNo coder was started. Or run the tasks one "
+                                                                 "at a time in the main tree.")
+        known = registered(wave)
         for number in numbers:
+            if os.path.realpath(str(wave.root(number))) in known:  # its folder was deleted by hand
+                git(wave.top, "worktree", "remove", "--force", "--force", wave.root(number))
             git(wave.top, "worktree", "add", "-q", "--detach", wave.root(number), commit)
             step("worktree")
         install(wave)
@@ -374,8 +413,25 @@ def start(wave, numbers, in_place):
     step("held")
     wave.save(phase="running", base=base, main=base, started=started,
               git=git_state(wave.top), documents=wave.documents())
-    step("running")
-    return print_wave(wave)
+
+
+def hidden(wave):
+    """{path: flag} of files that git was told not to look at: their content is
+    not in a snapshot, so a result cannot be merged into them."""
+    found = {}
+    for entry in git(wave.top, "ls-files", "-v", "-z").split(b"\0"):
+        tag, path = os.fsdecode(entry[:1]), os.fsdecode(entry[2:])
+        if (tag.upper() == "S" or tag.islower()) and os.path.lexists(os.path.join(str(wave.top), path)):
+            found[path] = "skip-worktree" if tag.upper() == "S" else "assume-unchanged"
+    return found
+
+
+def hidden_message(wave, paths):
+    flags = hidden(wave)
+    return "git was told to ignore changes in these files, so flok cannot see what is in them:\n" + "\n".join(
+        "  - %s\n      git -C %s update-index --no-%s -- %s"
+        % (path, shlex.quote(str(wave.top)), flags[path], shlex.quote(path)) for path in sorted(paths)) + (
+        "\nThe developer can run the command for each and try again.")
 
 
 def possible(wave, mode, ownership):
@@ -633,6 +689,10 @@ def merge(wave, without):
             except GitError as error:
                 raise Stop(REFUSED, "the result of task %d does not apply: %s\n%s" % (number, error, kept))
         target = line(wave.top, "write-tree", index=index)
+    wanted = changes(wave.top, main, target)
+    flagged = set(hidden(wave)) & set(wanted)
+    if flagged:
+        raise Stop(REFUSED, "%s\n%s" % (hidden_message(wave, flagged), kept))
     try:
         change = patch(wave.top, main, target)
         if change:
@@ -641,9 +701,23 @@ def merge(wave, without):
         raise Stop(REFUSED, "the results do not apply to the main tree: %s\n%s" % (error, kept))
     wave.hold("target", target)
     step("tested")
-    wave.save(phase="merging", target=target, without=without)
+    wave.save(phase="merging", target=target, without=without, modes=modes(wave, wanted))
     step("merging")
     return write_result(wave)
+
+
+def modes(wave, wanted):
+    """{path: permissions} for the files a merge changes: git rewrites a file,
+    and knows only whether it is executable."""
+    found = {}
+    for path, (old_mode, _, new_mode, _) in wanted.items():
+        if old_mode.startswith("100") and new_mode.startswith("100"):
+            with contextlib.suppress(OSError):
+                mode = os.lstat(os.path.join(str(wave.top), path)).st_mode & 0o777
+                if old_mode != new_mode:
+                    mode = mode | (mode & 0o444) >> 2 if new_mode == "100755" else mode & ~0o111
+                found[path] = mode
+    return found
 
 
 def write_result(wave):
@@ -680,6 +754,10 @@ def write_result(wave):
         if missing:
             raise Stop(REFUSED, "after the merge these files are not as the coders left them: %s. Look at "
                                 "them and run merge again." % ", ".join(sorted(missing)))
+    for path, mode in wave.data.get("modes", {}).items():
+        place = os.path.join(str(wave.top), path)
+        if not os.path.islink(place) and os.stat(place).st_mode & 0o777 != mode:
+            os.chmod(place, mode)
     wave.save(phase="merged")
     step("merged")
     merged = [n for n in wave.numbers if n not in wave.data["without"]]
@@ -745,6 +823,8 @@ def clean(wave, discard):
         return OK
     if wave.phase == "merging":
         raise Stop(REFUSED, "a merge was interrupted. " + describe(wave))
+    if wave.phase == "cleaning":
+        return finish_clean(wave)
     for number in discard:
         if number not in wave.numbers:
             raise Stop(WRONG, "--discard %d: that task is not in this wave" % number)
@@ -763,6 +843,13 @@ def clean(wave, discard):
         if lost:
             raise Stop(REFUSED, "these worktrees hold work that is not in the main tree. Nothing was "
                                 "removed:\n" + "\n".join(lost))
+    # From here on a half-deleted worktree is not work that could be lost.
+    wave.save(phase="cleaning")
+    step("cleaning")
+    return finish_clean(wave)
+
+
+def finish_clean(wave):
     remove(wave)
     print("flok clean: the worktrees and snapshots of this wave are removed")
     return OK
@@ -836,7 +923,11 @@ def main(argv):
         print("flok %s: %s" % (args.command, stop))
         return stop.code
     except GitError as error:
-        print("flok %s: %s" % (args.command, error))
+        print("flok %s: %s%s" % (args.command, error, AGAIN if disk_full(error) else ""))
+        return WRONG
+    except OSError as error:
+        print("flok %s: a file could not be read or written: %s%s" % (
+            args.command, error, AGAIN if disk_full(error) else ""))
         return WRONG
     finally:
         if lock is not None:

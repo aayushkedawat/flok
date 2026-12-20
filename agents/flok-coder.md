@@ -26,7 +26,8 @@ Other coders may be working at the same time, so these rules hold in every round
 - **The contracts between tasks are fixed.** If you make one, match it exactly. If you use one, code against it even though the other side does not exist in your folder yet; an error about that missing piece is expected in a wave, so say so in your report. If a contract is wrong, report `NEEDS_CHANGE` for the file that makes it.
 - **Format only your own files.** The profile's `format` command may rewrite the whole project: run the formatter on your files by name.
 - **In a parallel wave, do not edit `03-tasks.md`.** The orchestrator does.
-- **No `git stash`, commit, branch, checkout or reset.** The stash and the branches are shared with the developer's own tree.
+- **No `git stash`, commit, branch, tag, checkout, reset or `git config`.** Stash, branches, tags and config are shared with the developer's own tree, and a change to one fails the wave. `status.json` is the orchestrator's: never write it.
+- **Rename with `git mv` or `mv`, also if only the letter case changes.** A submodule or another git repo inside the project is not yours either, unless your files are in it.
 
 ## What to do
 

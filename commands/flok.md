@@ -82,7 +82,7 @@ Never guess silently past ambiguity about which stage you're in or what the deve
 | `prd_approved` | PRD locked | dispatch `flok:flok-architect` → produces `02-architecture.draft.md` → check its task table with `tasks.py` (§8, "Checking the breakdown") and send it back to the Architect until that passes → set `architecture_drafted`, surface for approval |
 | `architecture_drafted` | architecture draft awaiting developer decision | handle per §3; on approval → lock to `02-architecture.md`, create `03-tasks.md` by copying its task table as it is, check the copy with `--against` (§8), set `architecture_approved` |
 | `architecture_approved` | architecture locked, task list ready | make sure `.flok/profile.json` exists (§7) → set `coding_in_progress` → run the next wave of `flok:flok-coder` dispatches as §8 says |
-| `coding_in_progress` | Coder working through `03-tasks.md` | when every coder of the wave has finished: ownership check and merge (§8), then run the checks yourself (§7). Checks failed → apply retry policy (§4), dispatch `flok:flok-coder` again with the failing output. Checks passed and all tasks `done` → update `coder_progress`, set `coding_done` |
+| `coding_in_progress` | Coder working through `03-tasks.md` | when every coder of the wave has finished: ownership check and merge (§8), then run the checks yourself (§7). Checks failed → apply retry policy (§4), dispatch `flok:flok-coder` again with the failing output. Checks passed and every row in `03-tasks.md` is `done` → update `coder_progress`, set `coding_done` |
 | `coding_done` | implementation complete per Coder | set `testing_in_progress` → dispatch `flok:flok-tester` |
 | `testing_in_progress` | Tester running | on result: pass → append to `04-review-log.md`, set `tests_passed`; fail → append findings, set `tests_failed` |
 | `tests_failed` | Tester found failures | apply retry policy (§4): increment `retry_count`, then either set `coding_in_progress` → dispatch `flok:flok-coder` with the failure summary, or escalate |
@@ -162,7 +162,7 @@ A coder wave is one `flok:flok-coder` dispatch, or up to three at the same time 
    - **anything else**, including a Bash call that was cut off or returned no exit code: not a result. Run the command with ` --wait` to find out what state the wave is in.
 3. Read the last record in `status.json.checks`. Accept it only if its `wave` is the number printed in step 1 **and** its `state` is `finished`. A record for an earlier wave says nothing about this one, however good it looks. A record whose `state` is `running` or `interrupted` is not a result either: go back to step 2 (`--wait` for `running`, a new run for `interrupted`). In a finished record each of `build`, `test`, `lint` has a `status`: `passed`, `failed`, `timeout`, `skipped` (nothing to run; `reason` says why: the profile has no command, or the project's `package.json` has no such script) or `not_run` (an earlier check in the wave failed).
 4. **Any `failed` or `timeout`:** the wave is not done. Stay in `coding_in_progress`, apply the retry policy (§4), and dispatch `flok:flok-coder` again as a fix round. Its prompt must carry the failing output itself (the last lines the script printed, which include the error) and the path of the log file, plus the command that failed. Tell it to fix only that. A fix round always runs in the main tree with one coder (§8, "One coder in the main tree"). When it returns, do §8's check and clean, then run the checks again from step 1.
-5. **A finished record for this wave with no `failed` and no `timeout`:** the wave passed. If `03-tasks.md` still has `todo` tasks, dispatch the next wave; otherwise update `coder_progress` and set `coding_done`.
+5. **A finished record for this wave with no `failed` and no `timeout`:** the wave passed. If `03-tasks.md` still has `todo` tasks, dispatch the next wave. Set `coding_done` only if every row in `03-tasks.md` is `done`, and update `coder_progress` with it. If no row is `todo` but one is `in_progress` or `blocked`, the build is not complete: an `in_progress` row has no coder any more, so set it to `todo` and pick a wave; for a `blocked` one, tell the developer what it is waiting for and stop.
 6. Tell the developer the result of every check run in one line (for example "wave 2: build passed, test passed, lint skipped"). A `skipped` check is not a pass: say that nothing was verified there, give the reason from the record, and suggest adding the command to `.flok/profile.json` (or the script to `package.json`).
 
 If a check fails only because the project's dependencies are not installed, run the profile's `install` command once through Bash and run the checks again; say so to the developer. Never mark a check as passed yourself, never skip the run because the Coder says it already ran the commands, never go by a record from an earlier wave, and never set `coding_done` unless the latest record is `finished`, is for the wave you just ran, and has no `failed` or `timeout`.
@@ -179,7 +179,7 @@ Before you show an architecture draft to the developer:
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tasks.py" --file <task dir>/02-architecture.draft.md
 ```
 
-Code 1 means the breakdown breaks a rule (a file in two tasks, a path outside the project, a circular dependency, ...). Dispatch the Architect again with the whole message. Do not show the draft for approval until the code is 0.
+Code 1 means the breakdown breaks a rule (a file in two tasks, a path outside the project, a circular dependency, ...). Dispatch the Architect again with the whole message. Do not show the draft for approval until the code is 0. If the code is 0 but `ownership` in the output is `false`, the table has no `Files` column: send the draft back too. Only a `03-tasks.md` from before F3 may be without one.
 
 After approval, copy the table to `03-tasks.md` unchanged and check the copy: the same command with `--file <task dir>/03-tasks.md --against <task dir>/02-architecture.md`.
 
@@ -191,31 +191,35 @@ After approval, copy the table to `03-tasks.md` unchanged and check the copy: th
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/worktrees.py" start --task-dir <task dir> --tasks <n,n>
    ```
    - code 0: it prints each task's folder (`worktrees`) and files. With one task, `mode` is `in-place` and there is no worktree: see "One coder in the main tree".
-   - code 3: worktrees are not possible here (no git, no commit, a merge in progress, submodules, a failed install, or a task list from before F3). Tell the developer in one line, put the rows you will not run back to `todo`, and run the tasks one at a time.
-   - code 2: wrong order or an unknown task. Read the message; it names the next command.
+   - code 1: the last wave left a change in the main tree that nobody accepted. Nothing was started. Show the developer the message and ask whose change it is, as in step 5 ("Something changed in the main tree"); then run the same start again.
+   - code 2: wrong order, an unknown task, an unusable `03-tasks.md`, or a file that could not be read or written, a full disk for example. Nothing was started. The message names the next command or the cause. Do the next command, or tell the developer the cause and wait; then run the same start again. Do not go on without it.
+   - code 3: not possible here (no git, no commit, a merge in progress, submodules, a failed install, a task list from before F3), or git refused the snapshot or a worktree; the message has the cause. The main tree is untouched. Tell the developer in one line. For a wave of several tasks, put the rows you will not run back to `todo` and start the first task alone. If that single start ends with code 3 as well, dispatch its coder in the main tree without check, merge and clean, and say in one line that ownership was not checked for this task.
 3. **Dispatch every coder of the wave in one message**, one Agent call per task, so that they run at the same time. If the Agent tool has a `run_in_background` option, set it to false. Each prompt must stand on its own and give:
    - its task number, and the **absolute path** of its folder from `worktrees`: it works there and nowhere else;
    - the **absolute path** of the task folder (`task_files`) and of `.flok/profile.json`. The worktree has neither `.context/` nor `.flok/`;
    - the exact list of files it owns, and the contracts it makes or uses;
    - that this is a parallel wave: it does not edit `03-tasks.md`, and reports `NEEDS_CHANGE <path>: <reason>` for any other file it needs.
-4. **Wait for every coder of the wave to finish before you do anything else.** Coders may run in the background even if you asked otherwise: then the Agent call returns at once, which is not a result, and each coder's report arrives later. Count them. Do not run check while any coder is still working, also when another one has already failed, was stopped, or reported `NEEDS_CHANGE`. A coder that failed or was stopped counts as finished, but its task is not done: once all the others have finished, dispatch it again in the same folder and wait again, or leave it out in step 6. If you cannot tell whether a coder is still running, stop and tell the developer.
+4. **Wait for every coder of the wave to finish before you do anything else.** Coders may run in the background even if you asked otherwise: then the Agent call returns at once, which is not a result, and each coder's report arrives later. Count them. Do not run check while any coder is still working, also when another one has already failed, was stopped, or reported `NEEDS_CHANGE`. A coder that failed or was stopped counts as finished, but its task is not done: once all the others have finished, dispatch it again in the same folder and wait again, or leave it out in step 6 and see "A task that was left out" below it. If you cannot tell whether a coder is still running, stop and tell the developer.
 5. **Check:**
    ```
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/worktrees.py" check --task-dir <task dir>
    ```
-   Code 1 means nothing may be merged, whatever the coders reported. Show the developer the message.
+   Code 0 that says git could not look into a repo inside the project is not a full pass: tell the developer which one and why, then go on. Code 2 means git or the disk stopped the check: tell the developer the cause, and check again once it is gone. Code 1 means nothing may be merged, whatever the coders reported. Show the developer the message.
    - **A coder changed a file it does not own in its worktree:** apply the retry policy (§4) and dispatch that coder again for the same folder with the message, to undo exactly that change. Wait, then check again.
-   - **Something changed in the main tree:** neither you nor the script can tell whether a coder or the developer did it. Ask the developer. If it was theirs, run check again with `--mine <path>` (or `--mine-git` for the branch, index, commits or stash). If it was not, show them the command the message gives for putting the file back and run it only when they say so. Never use `--mine` on your own.
+   - **Something changed in the main tree:** neither you nor the script can tell whether a coder or the developer did it. Ask the developer. If it was theirs, run check again with `--mine <path>` (or `--mine-git` for branches, tags, commits, index, stash or git config), with the path exactly as the message prints it. If it was not, show them the command the message gives for putting the file back and run it only when they say so. Never use `--mine` on your own.
+   - **`status.json` changed:** you are the only one who writes it. If you did, since the start of this wave, run check again with the `--mine` the message prints: this is the one case where you need not ask. If you did not, a coder did: tell the developer which fields, put back what you last wrote, and check again.
 6. **Merge:**
    ```
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/worktrees.py" merge --task-dir <task dir>
    ```
    All results go into the main tree or none do. Leave out a task that is blocked, unfinished or reported `NEEDS_CHANGE` with `--without <n>`. Code 1: the main tree is as it was and the worktrees are kept; tell the developer where (the message lists them) and stop.
+
+   **A task that was left out** is not done. Set its row back to `todo` once clean has run, with the reason in its notes, or to `blocked` if only the developer can unblock it. A row left at `in_progress` is never picked again. Its partial work is in its worktree, not in the main tree.
 7. **Clean**, always before the checks, because test runners and linters would otherwise find the copies of the project:
    ```
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/worktrees.py" clean --task-dir <task dir>
    ```
-   Code 1: a worktree holds work that was not merged. Tell the developer which task and where, and ask whether it can be dropped; only then add `--discard <n>`. This also deletes the snapshots, which can hold the developer's untracked files. Never push anything under `refs/flok/`.
+   Code 1: a worktree holds work that was not merged. Tell the developer which task and where, and ask whether it can be dropped; only then add `--discard <n>`. A dropped task starts from nothing the next time, so put what its coder found out in the notes of its row. This also deletes the snapshots, which can hold the developer's untracked files. Never push anything under `refs/flok/`.
 8. **Record and verify.** Mark the merged tasks `done` in `03-tasks.md`, update `coder_progress`, and run the F2 checks with `run_checks.py` as §7 says. Then pick the next wave.
 
 ### NEEDS_CHANGE
@@ -225,6 +229,8 @@ A coder that needs a file it does not own reports `NEEDS_CHANGE <path>: <reason>
 - **Another task owns the file:** set the owner's row to `todo` with the need in its notes, add the owner to the blocked task's `Depends on`, set the blocked task to `todo`, and run `tasks.py` again. If it now reports a circular dependency, treat it as the next case.
 - **Nobody owns it, or a contract has to change:** that re-opens the architecture for the developer (§3 step 6).
 
+In a wave of one there is nothing to leave out of a merge: see "Partial work" in the next section.
+
 ### One coder in the main tree
 
 A wave of one, and every fix round after a merge (failed checks, failed tests, review findings), runs in the main tree with one coder at a time. Tell the developer so in one line. The ownership check still applies:
@@ -233,7 +239,11 @@ A wave of one, and every fix round after a merge (failed checks, failed tests, r
 2. Dispatch one coder. Its folder is the project folder, and it updates its own rows in `03-tasks.md`.
 3. When it has finished, `check`, then `clean` (there is nothing to merge), then §7. If the check fails, handle it as in step 5 above, in the main tree.
 
-If `start` ends with code 3 for a single task, there is no ownership check: say so in one line and dispatch the coder without it.
+**Partial work.** If the coder failed, was stopped, or reported `NEEDS_CHANGE`, its partial work is in the main tree already. Run `check` and `clean` as usual, so that a stray edit is still found, but do not run §7 on a half-finished task: the checks would fail for a reason no fix round can repair. Tell the developer which files hold partial work. Then: a coder that failed or was stopped gets the same task again, as a resumed round (`start` as above). For `NEEDS_CHANGE`, set the row back to `todo` with the need in its notes and follow the section above; the owner's wave starts from a tree with this partial work in it, so if §7 fails there, say so in the fix round, and if it fails only because of the partial work, ask the developer whether to finish the blocked task first. Never delete the partial work yourself.
+
+If `clean` says that changes are kept but nobody accepted them, settle that with the developer before the next `start`, which is refused until then.
+
+If `start` ends with code 3 for a single task, there is no ownership check: say in one line that ownership was not checked and dispatch the coder without it.
 
 ### Resuming
 
@@ -249,4 +259,5 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/worktrees.py" status --task-dir <task dir
 - `starting`: run the same `start` again.
 - `running`: the coders' folders are still there with what they did. No coder from the ended session is still working. Dispatch each task's coder again in its own folder, as a resumed round, then go on with step 4.
 - `checked` or `merging`: go on with step 6. Running `merge` again finishes an interrupted merge; if it stops, the message names each file and the command for it.
-- `merged`: go on with step 7.
+- `merged` or `cleaning`: go on with step 7. An interrupted clean is finished by running it again. `without` lists the tasks that were left out.
+- `unresolved`: no wave is open, but the last one left a change that nobody accepted. Run `check`, which lists it, and settle it as in step 5.

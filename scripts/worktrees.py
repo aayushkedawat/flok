@@ -17,9 +17,10 @@ start   Takes a snapshot of the developer's working tree, uncommitted and
         main tree, and only the check below applies.
 check   Compares what changed, read from git, with the Files column of
         03-tasks.md. A change to a file the task does not own fails, in its
-        worktree or in the main tree. --mine accepts a change in the main tree
-        that the developer made; --mine-git does so for the branch, index,
-        commits and stash.
+        worktree or anywhere in the main repo, submodules and other repos
+        inside it included. --mine accepts a change there that the developer
+        made, by the path the message prints; --mine-git does so for the
+        branch, index, commits and stash.
 merge   Puts the checked results into the main tree: all of them or none.
         --without leaves a blocked task out.
 clean   Removes the worktrees and the snapshots flok made. Refuses if that
@@ -99,6 +100,7 @@ def git(cwd, *args, **options):
     for who in ("AUTHOR", "COMMITTER"):
         env["GIT_%s_NAME" % who] = "flok"
         env["GIT_%s_EMAIL" % who] = "flok@localhost"
+    env.update(options.get("env") or {})
     if options.get("index"):
         env["GIT_INDEX_FILE"] = str(options["index"])
     command = ["git", "-C", str(cwd), "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
@@ -125,9 +127,21 @@ def maybe(cwd, *args):
         return ""
 
 
-def changes(top, old, new):
+def listing(top, tree, env=None):
+    """{path: (mode, sha)} of everything in a tree."""
+    found = {}
+    for entry in git(top, "ls-tree", "-r", "-z", "--full-tree", tree, env=env).split(b"\0"):
+        if entry:
+            about, _, path = entry.partition(b"\t")
+            mode, _, sha = os.fsdecode(about).split(" ")
+            found[os.fsdecode(path)] = (mode, sha)
+    return found
+
+
+def changes(top, old, new, env=None):
     """{path: (old mode, old sha, new mode, new sha)} between two trees."""
-    fields = git(top, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--full-index", old, new).split(b"\0")
+    fields = git(top, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--full-index", old, new,
+                 env=env).split(b"\0")
     found = {}
     for i in range(0, len(fields) - 1, 2):
         old_mode, new_mode, old_sha, new_sha, _ = os.fsdecode(fields[i]).lstrip(":").split(" ")
@@ -144,15 +158,15 @@ def temporary_index():
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def tree_with(top, tree, entries):
+def tree_with(top, tree, entries, env=None):
     """`tree` with some entries replaced: {path: (mode, sha)}; mode 000000 removes."""
     with temporary_index() as index:
-        git(top, "read-tree", tree, index=index)
+        git(top, "read-tree", tree, index=index, env=env)
         # Removals first: a file may make room for a folder of the same name.
         ordered = sorted(entries.items(), key=lambda e: int(e[1][0]) != 0)
         data = b"".join(os.fsencode("%s %s\t%s\0" % (mode, sha, path)) for path, (mode, sha) in ordered)
-        git(top, "update-index", "-z", "--index-info", index=index, data=data)
-        return line(top, "write-tree", index=index)
+        git(top, "update-index", "-z", "--index-info", index=index, data=data, env=env)
+        return line(top, "write-tree", index=index, env=env)
 
 
 def patch(top, old, new):
@@ -160,18 +174,18 @@ def patch(top, old, new):
                "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", old, new)
 
 
-def snapshot(top, leave_out=()):
+def snapshot(top, leave_out=(), env=None):
     """The tree of everything git does not ignore in a working tree, made
     without touching its index."""
     with temporary_index() as index:
         real = os.path.join(str(top), line(top, "rev-parse", "--git-path", "index"))
         if os.path.exists(real):
             shutil.copy2(real, index)
-        git(top, "add", "-A", index=index)
+        git(top, "add", "-A", index=index, env=env)
         if leave_out:
             git(top, "rm", "-r", "-q", "-f", "--cached", "--ignore-unmatch", "--",
-                *[":(top,literal)" + path for path in leave_out], index=index)
-        return line(top, "write-tree", index=index)
+                *[":(top,literal)" + path for path in leave_out], index=index, env=env)
+        return line(top, "write-tree", index=index, env=env)
 
 
 def git_state(top):
@@ -271,6 +285,68 @@ class Wave(object):
     def main_tree(self):
         return snapshot(self.top, [self.prefix + ".context", self.prefix + ".flok"])
 
+    def inner_env(self, path):
+        """For git in a repo inside this one (a submodule, or a repo of its
+        own): what a snapshot of it needs is written to flok's folder, not to
+        that repo, and goes away with the wave."""
+        place = self.top / path
+        theirs = os.path.join(str(place), line(place, "rev-parse", "--git-path", "objects"))
+        ours = self.folder / "inner" / hashlib.sha256(os.fsencode(path)).hexdigest()[:12]
+        ours.mkdir(parents=True, exist_ok=True)
+        if ":" in theirs or theirs.startswith('"'):
+            theirs = '"%s"' % theirs.replace("\\", "\\\\").replace('"', '\\"')
+        return {"GIT_OBJECT_DIRECTORY": str(ours), "GIT_ALTERNATE_OBJECT_DIRECTORIES": theirs}
+
+    def inner_repos(self, tree):
+        """{path: {"tree": its snapshot, None if nothing is checked out there}
+        or {"error": why git cannot look into it}} for every repo inside this
+        one. The outer snapshot has only the commit each is at."""
+        found, todo = {}, [("", self.top, tree, None)]
+        while todo:
+            before, folder, tree, env = todo.pop()
+            for path in [p for p, entry in listing(folder, tree, env).items() if entry[0] == REPO_IN_REPO]:
+                full, place = before + path, self.top / (before + path)
+                try:
+                    if not place.is_dir() or not os.listdir(str(place)):
+                        found[full] = {"tree": None}
+                        continue
+                    if os.path.realpath(line(place, "rev-parse", "--show-toplevel")) != os.path.realpath(str(place)):
+                        raise GitError("there are files in it, but no git repo")
+                    inner = self.inner_env(full)
+                    found[full] = {"tree": snapshot(place, env=inner)}
+                    todo.append((full + "/", place, found[full]["tree"], inner))
+                except (GitError, OSError) as error:
+                    if disk_full(error):
+                        raise
+                    found[full] = {"error": str(error)}
+        return found
+
+    def main_changes(self):
+        """({path: (entry, command that puts it back)}, the tree now, the inner
+        repos now): how the main tree differs from the one the wave started
+        from. A path inside an inner repo is written out in full. The entry is
+        None for an inner repo that as a whole came, went or became unreadable."""
+        tree = self.main_tree()
+        inner, before = self.inner_repos(tree), self.data.get("inner", {})
+        found = {}
+        for path, entry in changes(self.top, self.data["main"], tree).items():
+            found[path] = (entry, self.put_back(path, "main", entry))
+        for repo in sorted(set(inner) & set(before)):
+            old, new = before[repo], inner[repo]
+            if "error" in old or old == new:
+                continue
+            if "error" in new or None in (old["tree"], new["tree"]):
+                found[repo + "/"] = (None, "")
+                continue
+            place, env = self.top / repo, self.inner_env(repo)
+            for path, entry in changes(place, old["tree"], new["tree"], env).items():
+                name = shlex.quote(":(top,literal)" + path)
+                found[repo + "/" + path] = (entry, (
+                    "rm -- %s" % shlex.quote(str(place / path)) if int(entry[0]) == 0 else
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES=%s git -C %s restore --source=%s --worktree -- %s" % (
+                        shlex.quote(env["GIT_OBJECT_DIRECTORY"]), shlex.quote(str(place)), old["tree"], name)))
+        return found, tree, inner
+
     def task_tree(self, number):
         root = self.root(number)
         if not root.is_dir() or os.path.realpath(maybe(root, "rev-parse", "--show-toplevel")) != str(root):
@@ -283,6 +359,24 @@ class Wave(object):
         if not self.prefix:
             return path
         return path[len(self.prefix):] if path.startswith(self.prefix) else None
+
+    def shown(self, path):
+        """The path as messages print it and --mine takes it: from the project
+        folder, with ../ in front if it is elsewhere in the repo."""
+        name = self.local(path)
+        if name is None:
+            name = os.path.relpath(str(self.top / path), str(self.project)) + ("/" if path.endswith("/") else "")
+        return "./" + name if name.startswith("-") else name
+
+    def from_top(self, given):
+        """A path the developer typed, from the repo's top folder."""
+        full = os.path.normpath(os.path.join(str(self.project), os.path.expanduser(given)))
+        full = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))
+        path = os.path.relpath(full, str(self.top))
+        if path == "." or path.split(os.sep)[0] == "..":
+            raise Stop(WRONG, "--mine %s is %s; name the files or folders that the developer changed" % (
+                given, "the whole repo" if path == "." else "outside the repo"))
+        return path
 
     def documents(self):
         """Hashes of the approved files the coders work from."""
@@ -298,7 +392,8 @@ class Wave(object):
 
     def table(self):
         try:
-            return breakdown.load(self.task_dir / "03-tasks.md", self.project)
+            return breakdown.load(self.task_dir / "03-tasks.md", self.project,
+                                  look=self.phase in (None, "starting"))
         except breakdown.Bad as bad:
             raise Stop(WRONG, "03-tasks.md is not usable:\n  - " + "\n  - ".join(bad.problems))
         except breakdown.Unreadable as error:
@@ -388,6 +483,18 @@ def start(wave, numbers, in_place):
 def prepare(wave, numbers, mode):
     """Snapshot, worktrees and install. Raises GitError if git refuses one."""
     base = wave.main_tree()
+    inner = wave.inner_repos(base)
+    if mode == "worktrees":
+        for task in [t for t in wave.table()[0] if t.number in numbers]:
+            for repo in inner:
+                local = wave.local(repo)
+                if local is not None and any(
+                        e.covers(local) or breakdown.pieces(e.text)[:len(breakdown.pieces(local))]
+                        == breakdown.pieces(local) for e in task.entries):
+                    remove(wave)
+                    raise Stop(NOT_HERE, "task %d owns files in %s, which is a git repo of its own, and a worktree "
+                                         "does not carry that. No coder was started. Run the tasks one at a time "
+                                         "in the main tree." % (task.number, local))
     commit = wave.hold("main", base, maybe(wave.top, "rev-parse", "-q", "--verify", "HEAD") or None)
     git(wave.top, "update-ref", wave.refs + "base", commit)
     step("snapshot")
@@ -411,7 +518,7 @@ def prepare(wave, numbers, mode):
         started[str(number)] = wave.task_tree(number)
         wave.hold("t%d-start" % number, started[str(number)])
     step("held")
-    wave.save(phase="running", base=base, main=base, started=started,
+    wave.save(phase="running", base=base, main=base, inner=inner, started=started,
               git=git_state(wave.top), documents=wave.documents())
 
 
@@ -519,22 +626,33 @@ def whose(table, path):
     return "task %d" % owner.number if owner else "nobody"
 
 
+def of_another_flok(path):
+    """True for what flok itself writes in some project of the repo. (This
+    project's own .context/ and .flok/ are not in a snapshot at all.)"""
+    parts = path.split("/")
+    return ".flok" in parts[:-1] or any(
+        part == ".context" and parts[n + 1] in ("tasks", "active-task.txt") for n, part in enumerate(parts[:-1]))
+
+
 def main_changes(wave, table):
     """Problems: what changed in the main tree that should not have."""
     problems = []
     allowed = [t for t in table if t.number in wave.numbers] if wave.in_place else []
-    for path, entry in sorted(changes(wave.top, wave.data["main"], wave.main_tree()).items()):
+    for path, (entry, command) in sorted(wave.main_changes()[0].items()):
         local = wave.local(path)
-        if local is not None and any(t.owns(local) for t in allowed):
+        owner = breakdown.owner_of(table, local) if local is not None else None
+        if local is not None and any(t.owns(local) for t in allowed) or owner is None and of_another_flok(path):
             continue
         text = "main tree: %s changed while the wave was open; it belongs to %s.\n" % (
-            local or path, whose(table, local))
-        text += "    If a coder did it, this puts it back:\n      %s\n" % wave.put_back(path, "main", entry)
-        owner = breakdown.owner_of(table, local) if local is not None else None
+            wave.shown(path), whose(table, local))
+        if entry is None:
+            text += "    It is a git repo of its own. It was emptied or filled, or git can no longer look into it.\n"
+        else:
+            text += "    If a coder did it, this puts it back:\n      %s\n" % command
         if owner and owner.number in wave.numbers:
             text += "    It belongs to a task of this wave, so it cannot be kept as it is."
         else:
-            text += "    If the developer did it: check --mine %s" % shlex.quote(local or path)
+            text += "    If the developer did it: check --mine %s" % shlex.quote(wave.shown(path))
         problems.append(text)
     now = git_state(wave.top)
     for what in sorted(now):
@@ -544,31 +662,56 @@ def main_changes(wave, table):
     return problems
 
 
+def take_over(wave, take, inner):
+    """Make these changes part of what the wave compares the main tree with."""
+    before = dict(wave.data.get("inner", {}))
+    parts = {}
+    for path, entry in take.items():
+        repo = max([r for r in before if path.startswith(r + "/")] or [""], key=len)
+        if entry is None:
+            before[repo] = inner[repo]
+        else:
+            parts.setdefault(repo, {})[path[len(repo) + 1:] if repo else path] = entry[2:]
+    tree = wave.data["main"]
+    for repo, entries in parts.items():
+        if repo:
+            before[repo] = {"tree": tree_with(wave.top / repo, before[repo]["tree"], entries, wave.inner_env(repo))}
+        else:
+            tree = tree_with(wave.top, tree, entries)
+    for repo in inner:
+        if repo in take:  # new, or at another commit
+            before.setdefault(repo, inner[repo])
+    if take:
+        wave.hold("main", tree)
+        step("accepted")
+        wave.save(main=tree, inner=before)
+
+
 def accept(wave, table, mine, mine_git):
     """Take changes the developer says are theirs into the starting point."""
     if mine:
-        found = changes(wave.top, wave.data["main"], wave.main_tree())
-        take = {}
+        found, _, inner = wave.main_changes()
+        printed = {wave.shown(path): path for path in found}
+        take = set()
         for given in mine:
-            entry = breakdown.read_path(given, wave.project)
-            if not isinstance(entry, breakdown.Entry):
-                raise Stop(WRONG, "--mine %s %s" % (given, entry))
-            for path in found:
+            if given in printed:
+                chosen = [printed[given]]
+            else:
+                key = breakdown.pieces(wave.from_top(given))
+                chosen = [path for path in found if breakdown.pieces(path) == key
+                          or given.endswith("/") and breakdown.pieces(path)[:len(key)] == key]
+            if not chosen:
+                print("note: --mine %s: nothing changed there" % given)
+            for path in chosen:
                 local = wave.local(path)
-                if local is None or not entry.covers(local):
-                    continue
-                owner = breakdown.owner_of(table, local)
+                owner = breakdown.owner_of(table, local) if local is not None else None
                 if owner and owner.number in wave.numbers:
                     raise Stop(REFUSED, "--mine: %s belongs to task %d, which is in this wave. Its coder's "
                                         "version and the one in the main tree cannot both stay: save the "
                                         "main tree's version elsewhere and put the file back."
                                % (local, owner.number))
-                take[path] = found[path][2:]
-        if take:
-            tree = tree_with(wave.top, wave.data["main"], take)
-            wave.hold("main", tree)
-            step("accepted")
-            wave.save(main=tree)
+                take.add(path)
+        take_over(wave, {path: found[path][0] for path in take}, inner)
     if mine_git:
         wave.save(git=git_state(wave.top))
 
@@ -581,7 +724,16 @@ def task_changes(wave, table, number, result):
         local = wave.local(path)
         if local is None or not task.owns(local):
             problems.append("task %d changed %s in its worktree, which belongs to %s."
-                            % (number, local or path, whose(table, local)))
+                            % (number, wave.shown(path), whose(table, local)))
+    for repo in wave.data.get("inner", {}):
+        hole = wave.root(number) / repo
+        for base, _, files in os.walk(str(hole)):
+            for name in files:
+                problems.append(
+                    "task %d wrote %s in its worktree. %s is a git repo of its own, which a worktree does not "
+                    "carry, so that cannot be merged." % (
+                        number, wave.shown(os.path.relpath(os.path.join(base, name), str(wave.root(number)))),
+                        wave.shown(repo)))
     owned = {}
     for path, entry in changes(wave.top, wave.data["base"], result).items():
         local = wave.local(path)
@@ -626,8 +778,11 @@ def check(wave, mine, mine_git):
     for number in [] if wave.in_place else wave.numbers:
         try:
             results[str(number)] = wave.task_tree(number)
-        except Stop as stop:
-            problems.append(str(stop))
+        except (Stop, GitError) as error:
+            if disk_full(error):
+                raise
+            problems.append(str(error) if isinstance(error, Stop) else
+                            "task %d: git cannot read its worktree: %s" % (number, error))
             continue
         found, owned = task_changes(wave, table, number, results[str(number)])
         problems += found
@@ -643,7 +798,15 @@ def check(wave, mine, mine_git):
     step("held")
     wave.save(phase="checked", results=results)
     step("checked")
-    print("flok check: passed. Every change is in a file its task owns. " + describe(wave))
+    unseen = {repo: state["error"] for repo, state in wave.data.get("inner", {}).items() if "error" in state}
+    if unseen:
+        print("flok check: no change to an unowned file was found, but git could not look into these repos inside "
+              "the project, so a change in there would not be seen. Tell the developer:")
+        for repo in sorted(unseen):
+            print("  - %s: %s" % (wave.shown(repo), unseen[repo]))
+        print(describe(wave))
+    else:
+        print("flok check: passed. Every change is in a file its task owns. " + describe(wave))
     return OK
 
 
@@ -797,6 +960,8 @@ def remove(wave):
         for ref in line(wave.top, "for-each-ref", "--format=%(refname)", wave.refs).split():
             git(wave.top, "update-ref", "-d", ref)
     step("refs removed")
+    if (wave.folder / "inner").is_dir():
+        shutil.rmtree(str(wave.folder / "inner"))
     with contextlib.suppress(FileNotFoundError):
         wave.file.unlink()
     wave.data = None

@@ -21,10 +21,17 @@ You are the **flok Architect**. You are invoked only by the `/flok` orchestrator
 3. Write `02-architecture.draft.md` starting from this plugin's template (`${CLAUDE_PLUGIN_ROOT}/templates/02-architecture.md`) with these sections filled in concretely:
    - **Data model** — new/changed entities, schema/migration notes.
    - **API contracts** — new/changed endpoints, functions, or events, with inputs/outputs/error cases spelled out.
+   - **Contracts between tasks** — everything one task makes that another uses: the exact signature, type or endpoint, the task that makes it, and the tasks that use it. Coders work at the same time and cannot ask each other, so they treat these as fixed. Write "None." if there are none.
    - **File / module plan** — an actual list of files to add or change, grouped sensibly.
    - **Tradeoffs** — alternatives you considered and why you didn't pick them, especially where the PRD's acceptance criteria could be met more than one way.
-   - **Task breakdown** — numbered, independently completable units of work for the Coder, each scoped so a single task is reviewable on its own. Mark dependencies between tasks explicitly (which ones must precede which) and which ones are safe to implement in parallel.
-4. After the draft is approved (the orchestrator will tell you this on a later invocation, not this one), the orchestrator derives `03-tasks.md` from your task breakdown — write the breakdown in a way that translates cleanly into a checklist (numbered, one task per line, dependency noted).
+   - **Task breakdown** — the template's table, one row per task: independently completable units of work for the Coder, each reviewable on its own. The rules, which a script checks before the developer sees your draft:
+     - `Files` lists every path the task adds, changes or deletes, relative to the project folder, each in backticks, separated by commas. A folder ends in `/` and covers everything in it. No patterns.
+     - Every file belongs to exactly one task. A folder may not contain another task's file. Names that differ only in letter case or Unicode form count as the same file.
+     - No path outside the project, through a symlink that leads out of it, under `.context/`, `.flok/` or `.git/`, or ignored by git.
+     - A shared file (`pubspec.yaml`, `package.json`, any lock file, generated code, barrel files) belongs to one task, and the tasks that need it depend on that one. The task that changes a manifest owns its lock file too.
+     - `Depends on` lists task numbers, or `—`. Tasks that do not depend on each other are built at the same time, so if one uses what another makes, say so here and write the contract down.
+     - Prefer fewer, larger tasks over forced parallelism. Two tasks that keep needing each other's files are one task.
+4. After the draft is approved (the orchestrator will tell you this on a later invocation, not this one), the orchestrator copies your table to `03-tasks.md` as it is, so leave every `Status` at `todo`. If you are sent the output of `tasks.py`, fix every problem it lists.
 5. On a revision round, reconcile feedback into a coherent document and report what changed from the previous draft.
 
 ## What not to do

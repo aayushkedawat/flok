@@ -110,15 +110,26 @@ Your branch, commits, index and stash are never written, and your uncommitted wo
 - Deleting a ref does not erase the file contents at once. They stay in `.git/objects`, unreachable and never pushed, until git tidies up (after about two weeks by default; `git gc --prune=now` does it right away, for everything unreachable in the repo).
 - The way to keep a secret out altogether is to add the file to `.gitignore`. Coders then do not see it either.
 
-**When the check stops.** If you edit files while a wave is open, the check cannot tell you from a coder, so it stops and asks. If it was you, the change is accepted with the path the message prints, anywhere in the repo (`../api/x.go` if the project is a subfolder), and your branches, tags, commits, index, stash and git config with `--mine-git`. If nobody settles a change before the wave is closed, the next wave does not start until somebody does. Edits inside submodules and other git repos in the project are seen as well. If you keep other worktrees in there, such as `.claude/worktrees/`, and work in them meanwhile, put that folder in `.gitignore`.
+**When the check stops.** If you edit files while a wave is open, the check cannot tell you from a coder, so it stops and asks. If it was you, the change is accepted with the path the message prints, anywhere in the repo (`../api/x.go` if the project is a subfolder), and your branches, tags, commits, index, stash and git config with `--mine-git`. If nobody settles a change before the wave is closed, the next wave does not start until somebody does. Edits inside submodules and other git repos in the project are seen as well.
+
+**Other sessions.** You can go on working in other worktrees of the same repo while a wave is open, in `.claude/worktrees/` or anywhere else, ignored by git or not. flok leaves every worktree it did not make out of its snapshot and its check, and the branches those worktrees are on. A task cannot own a file in one of them.
 
 **Limits.** The check does not see:
 
 - a file that git ignores, or one marked `skip-worktree` or `assume-unchanged` (a merge into one of those is refused);
 - which coder it was, if one writes into another coder's worktree in a file that other coder owns;
 - what is inside a repo that git cannot read, or one that has no commit. It says which repo instead of "passed";
-- `.context/` and `.flok/` folders, of this or another flok project in the repo, except for the approved documents, the profile and `status.json`. In `status.json`, a retry counted up and an added history entry look like the orchestrator's;
-- `.git/hooks`, `.git/info/exclude` and the branches or config of a repo inside this one.
+- `.context/` and `.flok/` folders, of this or another flok project in the repo, except for the approved documents, the profile and `status.json`. In `status.json`, a retry counted up, an added history entry and a new `coder_progress` look like the orchestrator's;
+- `.git/hooks`, `.git/info/exclude` and the branches or config of a repo inside this one;
+- what a coder does in another session's worktree, or in a worktree it makes itself outside flok's folder: its files, the branch checked out there, and stashes made on that branch.
+
+Branches, tags, stashes and the git config belong to all worktrees of a repo at once. Where git cannot tell a coder from another session, a fetch or an editor, the wave goes on, so these are not reported either:
+
+- a branch that was made or moved to a commit this checkout and the coders were never on, and the `branch.<name>.*` config of a branch like that;
+- a tag on a commit that a remote has, or that this checkout and the coders were never on; and any deleted tag, if there was a fetch since the wave began;
+- keys that editors and `gh` write, such as `branch.<name>.vscode-merge-base`.
+
+Still reported: this checkout's branch, `HEAD`, index and stashes, a branch or tag on a coder's commit, and any other config key. It can be a false alarm if another session, while the wave is open, deletes a branch that no worktree is on, or leaves behind a new branch without a commit of its own. `check --mine-git` settles it.
 
 Other things to know: if git refuses the snapshot (an unreadable file, a nested repo with no commit, `core.safecrlf`, an untracked file outside a sparse checkout), tasks run one at a time without the ownership check, and flok says so. A file with mode 0600 keeps it after a merge, but its copy in a coder's worktree has normal permissions. A coder that adds a `.gitattributes` can be blamed for files git then normalises. Two sessions that continue the same task at once would both send coders into the same folders.
 

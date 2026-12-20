@@ -177,7 +177,7 @@ def cut_off(lines, start):
 def looks_like_files(name):
     """True for a header that was probably meant to be `Files`."""
     name = name.lower()
-    if re.search(r"file|path", name):
+    if re.search(r"(?<![a-z])(file|path)([ _-]?(name|path))?s?(?![a-z])", name):
         return True
     want = "files"
     return name != want and (sorted(name) == sorted(want) or any(

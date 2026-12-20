@@ -29,7 +29,7 @@ class Base(review.Base):
 
     def commit(self, folder, text="theirs\n"):
         write(folder / "lib/other.txt", text)
-        git(folder, "commit", "-q", "-am", text.strip())
+        git(folder, "commit", "-q", "--allow-empty", "-am", text.strip())
 
     def upstream(self):
         """A remote that has the first commit, and a second clone of it."""
@@ -140,6 +140,23 @@ class OtherSessions(Base):
         self.assertNotIn(".claude", git(self.repo, "ls-tree", "-r", "--name-only", main))
         self.assertFalse((self.project / ".flok/worktrees" / TASK / "inner").exists())
 
+    def test_sparse_checkout(self):
+        git(self.repo, "stash", "push", "-q")
+        git(self.repo, "sparse-checkout", "set", "lib", ".context")
+        other = self.other()
+        self.start()
+        write(other / "lib/a.txt", "x\n")
+        self.ok("check")
+
+    def test_folder_that_differs_in_letter_case_is_not_theirs(self):
+        other = self.other("wt/o")
+        git(self.repo, "worktree", "lock", str(other))
+        shutil.rmtree(str(other))
+        write(self.project / "wt/O/mine.txt", "x\n")
+        self.start()
+        write(self.project / "wt/O/mine.txt", "stray\n")
+        self.refused("check", needles=["wt/O/mine.txt"])
+
     def test_worktree_without_a_commit(self):
         try:
             git(self.repo, "worktree", "add", "-q", "--orphan", "-b", "empty", "fresh")
@@ -240,14 +257,21 @@ class Ordinary(Base):
         for key in ("vscode-merge-base", "gk-merge-base", "gk-last-accessed", "gh-merge-base",
                     "github-pr-owner-number"):
             git(self.repo, "config", "branch.feature/a.b." + key, "origin/main")
+        git(self.repo, "config", "remote.origin.gh-resolved", "base")
         self.ok("check")
 
     def test_config_of_a_branch_made_there(self):
         self.upstream()
-        self.start()
-        git(self.repo, "worktree", "add", "-q", "--track", "-b", "o", "../outside", "origin/main")
-        self.assertIn("branch.o.merge", git(self.repo, "config", "--local", "--list"))
-        self.ok("check")
+        for gone in (False, True):
+            with self.subTest(gone=gone):
+                self.start()
+                outside = self.other("../outside%d" % gone, "o%d" % gone)
+                self.commit(outside)
+                git(outside, "push", "-q", "-u", "origin", "HEAD")
+                self.assertIn("branch.o%d.merge" % gone, git(self.repo, "config", "--local", "--list"))
+                if gone:
+                    git(self.repo, "worktree", "remove", "--force", str(outside))
+                self.ok("check"), self.ok("clean")
 
 
 class StillReported(Base):
@@ -276,11 +300,14 @@ class StillReported(Base):
     def test_branch_with_a_coders_commit(self):
         def act(folder):
             before = git(folder, "rev-parse", "HEAD").strip()
-            branch = git(folder, "rev-parse", "--abbrev-ref", "HEAD").strip()
+            branch = git(folder, "rev-parse", "--symbolic-full-name", "HEAD").strip()
+            made = git(folder, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "c").strip()
             git(folder, "checkout", "-q", "-b", "coder")
-            git(folder, "commit", "-q", "--allow-empty", "-m", "c")
-            git(folder, "checkout", "-q", "--detach" if branch == "HEAD" else branch, *(
-                [before] if branch == "HEAD" else []))
+            git(folder, "reset", "-q", "--soft", made)  # commits, but leaves the developer's index alone
+            if branch == "HEAD":
+                git(folder, "checkout", "-q", "--detach", before)
+            else:
+                git(folder, "symbolic-ref", "HEAD", branch)
         self.both(act, lambda: git(self.repo, "branch", "-D", "coder"), "refs/heads/coder")
 
     def test_branch_the_coder_moved_or_deleted(self):

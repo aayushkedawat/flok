@@ -61,6 +61,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -70,6 +71,8 @@ OK, REFUSED, WRONG, NOT_HERE = range(4)
 # The Bash tool stops a call after at most 600 seconds.
 INSTALL_LIMIT = 540
 AGAIN = "\nThe disk is full. Free some space, then run the same command again."
+NO_SHA = "0" * 40
+NOTHING = ("000000", NO_SHA)
 LINK, REPO_IN_REPO = "120000", "160000"
 
 
@@ -169,9 +172,78 @@ def tree_with(top, tree, entries, env=None):
         return line(top, "write-tree", index=index, env=env)
 
 
+def case_renames(top, wanted):
+    """{old path: new path} of the changes that only rename a file to another
+    letter case, where that is the same file on disk."""
+    if maybe(top, "config", "--type=bool", "core.ignorecase") != "true":
+        return {}
+    gone = {breakdown.pieces(p): p for p, entry in wanted.items() if int(entry[2]) == 0}
+    return {gone[breakdown.pieces(p)]: p for p, entry in wanted.items()
+            if int(entry[0]) == 0 and breakdown.pieces(p) in gone}
+
+
+def rename_case(top, old, new):
+    """(from, to) of the one rename on disk that turns `old` into `new`: of the
+    file, or of the first folder above it that is written differently."""
+    a, b = old.split("/"), new.split("/")
+    n = next(i for i in range(len(b)) if a[i] != b[i])
+    return os.path.join(str(top), *(b[:n] + [a[n]])), os.path.join(str(top), *b[:n + 1])
+
+
+def rename_on_disk(top, old, new):
+    a, b = old.split("/"), new.split("/")
+    for n in range(len(b)):
+        folder = os.path.join(str(top), *b[:n])
+        if a[n] != b[n] and b[n] not in map(composed, os.listdir(folder)):
+            os.rename(os.path.join(folder, a[n]), os.path.join(folder, b[n]))
+
+
 def patch(top, old, new):
     return git(top, "diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff",
                "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", old, new)
+
+
+def composed(name):
+    return unicodedata.normalize("NFC", name)
+
+
+def names_on_disk(top, index, env):
+    """Correct an index to the letter case the files have on disk. Where
+    a.txt and A.txt are one file, git keeps the old name after a rename."""
+    if maybe(top, "config", "--type=bool", "core.ignorecase") != "true":
+        return
+    paths = [os.fsdecode(p) for p in git(top, "ls-files", "-z", index=index, env=env).split(b"\0") if p]
+    there, folders, fixed = set(paths), {}, {}
+
+    def look(folder):
+        """({name as git writes it}, {its folded form: name})"""
+        if folder not in folders:
+            try:
+                names = os.listdir(os.path.join(str(top), folder))
+            except OSError:
+                names = []
+            folders[folder] = (set(names) | {composed(n) for n in names},
+                               {breakdown.fold(n): composed(n) for n in names})
+        return folders[folder]
+
+    for path in paths:
+        folder, parts = "", []
+        for part in path.split("/"):
+            exact, folded = look(folder)
+            parts.append(part if part in exact else folded.get(breakdown.fold(part), part))
+            folder = "/".join(parts)
+        if folder != path and folder not in there:
+            fixed[path] = folder
+    if fixed:
+        wanted = {}
+        for entry in git(top, "ls-files", "--stage", "-z", index=index, env=env).split(b"\0"):
+            about, _, path = os.fsdecode(entry).partition("\t")
+            if path in fixed:
+                wanted[fixed[path]] = about
+        data = ["0 %s\t%s\0" % (NO_SHA, path) for path in fixed]
+        data += ["%s\t%s\0" % (about, path) for path, about in wanted.items()]
+        git(top, "update-index", "-z", "--index-info", index=index, env=env,
+            data=b"".join(os.fsencode(d) for d in data))
 
 
 def snapshot(top, leave_out=(), env=None):
@@ -182,6 +254,7 @@ def snapshot(top, leave_out=(), env=None):
         if os.path.exists(real):
             shutil.copy2(real, index)
         git(top, "add", "-A", index=index, env=env)
+        names_on_disk(top, index, env)
         if leave_out:
             git(top, "rm", "-r", "-q", "-f", "--cached", "--ignore-unmatch", "--",
                 *[":(top,literal)" + path for path in leave_out], index=index, env=env)
@@ -331,6 +404,10 @@ class Wave(object):
         found = {}
         for path, entry in changes(self.top, self.data["main"], tree).items():
             found[path] = (entry, self.put_back(path, "main", entry))
+        for old, new in case_renames(self.top, {p: f[0] for p, f in found.items()}).items():
+            # Putting these back one by one would delete the file.
+            first, then = rename_case(self.top, new, old)
+            found[new] = (found[new][0], "mv -- %s %s" % (shlex.quote(first), shlex.quote(then)))
         for repo in sorted(set(inner) & set(before)):
             old, new = before[repo], inner[repo]
             if "error" in old or old == new:
@@ -638,7 +715,11 @@ def main_changes(wave, table):
     """Problems: what changed in the main tree that should not have."""
     problems = []
     allowed = [t for t in table if t.number in wave.numbers] if wave.in_place else []
-    for path, (entry, command) in sorted(wave.main_changes()[0].items()):
+    found = wave.main_changes()[0]
+    renamed = case_renames(wave.top, {p: f[0] for p, f in found.items() if f[0]})
+    for path, (entry, command) in sorted(found.items()):
+        if path in renamed:
+            continue  # reported under its new name
         local = wave.local(path)
         owner = breakdown.owner_of(table, local) if local is not None else None
         if local is not None and any(t.owns(local) for t in allowed) or owner is None and of_another_flok(path):
@@ -711,6 +792,9 @@ def accept(wave, table, mine, mine_git):
                                         "main tree's version elsewhere and put the file back."
                                % (local, owner.number))
                 take.add(path)
+        for old, new in case_renames(wave.top, {p: f[0] for p, f in found.items() if f[0]}).items():
+            if new in take:
+                take.add(old)
         take_over(wave, {path: found[path][0] for path in take}, inner)
     if mine_git:
         wave.save(git=git_state(wave.top))
@@ -748,10 +832,12 @@ def task_changes(wave, table, number, result):
             if os.path.isabs(target) or place.split("/")[0] == "..":
                 problems.append("task %d: %s is a symlink that leads out of the repo (%s)."
                                 % (number, local, target))
+    names = [wave.local(path) for path in listing(wave.top, result)]
     for item in task.entries:
         place = self_path(wave, number, item)
-        if not item.folder and os.path.lexists(place) and not maybe(
-                wave.top, "ls-tree", result, "--", ":(literal)" + wave.prefix + item.text):
+        if item.folder or not os.path.lexists(place) or os.path.isdir(place) and not os.path.islink(place):
+            continue
+        if not any(name is not None and item.covers(name) for name in names):
             problems.append("task %d: %s is there but git ignores it, so it would not be merged."
                             % (number, item.text))
     return problems, owned
@@ -857,7 +943,7 @@ def merge(wave, without):
     if flagged:
         raise Stop(REFUSED, "%s\n%s" % (hidden_message(wave, flagged), kept))
     try:
-        change = patch(wave.top, main, target)
+        change = patch(wave.top, main, to_write(wave, main, listing(wave.top, main), wanted)[0])
         if change:
             git(wave.top, "apply", "--check", "--binary", "-", data=change)
     except GitError as error:
@@ -880,7 +966,24 @@ def modes(wave, wanted):
                 if old_mode != new_mode:
                     mode = mode | (mode & 0o444) >> 2 if new_mode == "100755" else mode & ~0o111
                 found[path] = mode
+    for old, new in case_renames(wave.top, wanted).items():
+        if wanted[old][0].startswith("100"):
+            found.update(modes(wave, {new: (wanted[old][0], "", wanted[new][2], "")}))
     return found
+
+
+def to_write(wave, tree, now, wanted, missing=None):
+    """(the tree to patch `tree` into, [(old, new)] to rename afterwards). A file
+    that changes its letter case is written under the name it has now first: for
+    git apply the new name is taken."""
+    entries = {p: wanted[p][2:] for p in (wanted if missing is None else missing)}
+    renames = []
+    for old, new in case_renames(wave.top, wanted).items():
+        if old in entries or new in entries:
+            entries.pop(old, None), entries.pop(new, None)
+            entries[new if new in now else old] = wanted[new][2:]
+            renames.append((old, new))
+    return tree_with(wave.top, tree, entries), renames
 
 
 def write_result(wave):
@@ -889,14 +992,29 @@ def write_result(wave):
     main, target = wave.data["main"], wave.data["target"]
     wanted = changes(wave.top, main, target)
 
-    def look():
-        """(the tree now, files still to write, files that are neither old nor new)"""
-        now = wave.main_tree()
-        away = changes(wave.top, target, now)
-        moved = changes(wave.top, main, now)
-        return now, [p for p in wanted if p in away], [p for p in wanted if p in away and p in moved]
+    renamed = case_renames(wave.top, wanted)
 
-    now, missing, broken = look()
+    def look():
+        """(the tree now, its files, files still to write, files that are
+        neither old nor new)"""
+        tree = wave.main_tree()
+        now = listing(wave.top, tree)
+        missing, broken = [], []
+        for path, entry in wanted.items():
+            is_now = now.get(path, NOTHING)
+            if path in renamed:
+                continue
+            if path in renamed.values():
+                old = next(o for o in renamed if renamed[o] == path)
+                if is_now == entry[2:] and old not in now:
+                    continue
+                either = now.get(old, is_now)
+                (missing if either in (entry[2:], wanted[old][:2]) else broken).append(path)
+            elif is_now != entry[2:]:
+                (missing if is_now == entry[:2] else broken).append(path)
+        return tree, now, missing, broken
+
+    tree, now, missing, broken = look()
     if broken:
         raise Stop(REFUSED, "the merge was interrupted and these files are neither as they were nor as the "
                             "coders left them. Someone edited them since, or they were cut off while being "
@@ -904,16 +1022,21 @@ def write_result(wave):
                             "again:\n" + "\n".join("  - %s\n      %s" % (
                                 wave.local(p) or p, wave.put_back(p, "target", wanted[p][2:])) for p in sorted(broken)))
     if missing:
-        full = tree_with(wave.top, now, {p: wanted[p][2:] for p in missing})
-        change = patch(wave.top, now, full)
+        full, renames = to_write(wave, tree, now, wanted, missing)
+        change = patch(wave.top, tree, full)
         try:
-            git(wave.top, "apply", "--check", "--binary", "-", data=change)
-            git(wave.top, "apply", "--binary", "-", data=change)
+            if change:
+                git(wave.top, "apply", "--check", "--binary", "-", data=change)
+                git(wave.top, "apply", "--binary", "-", data=change)
+            step("patched")
+            for old, new in renames:
+                rename_on_disk(wave.top, old, new)
         except GitError as error:
             raise Stop(REFUSED, "the merge could not be finished: %s\nFix that and run merge again. The "
                                 "coders' work is still in %s." % (error, wave.folder))
         step("written")
-        _, missing, _ = look()
+        _, _, missing, broken = look()
+        missing += broken
         if missing:
             raise Stop(REFUSED, "after the merge these files are not as the coders left them: %s. Look at "
                                 "them and run merge again." % ", ".join(sorted(missing)))
@@ -926,8 +1049,10 @@ def write_result(wave):
     merged = [n for n in wave.numbers if n not in wave.data["without"]]
     print("flok merge: the results of tasks %s are in the main tree, not staged and not committed."
           % ", ".join(str(n) for n in merged))
-    for path in sorted(wanted):
+    for path in sorted(set(wanted) - set(renamed)):
         print("  " + path)
+    for old, new in sorted(renamed.items()):
+        print("note: %s is now %s. git here does not notice a change of letter case: `git mv` records it." % (old, new))
     print(describe(wave))
     return OK
 

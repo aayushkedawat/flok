@@ -19,17 +19,20 @@ check   Compares what changed, read from git, with the Files column of
         03-tasks.md. A change to a file the task does not own fails, in its
         worktree or anywhere in the main repo, submodules and other repos
         inside it included. --mine accepts a change there that the developer
-        made, by the path the message prints; --mine-git does so for the
-        branch, index, commits and stash.
+        made, by the path the message prints; --mine-git does so for
+        branches, tags, commits, index, stash and git config.
 merge   Puts the checked results into the main tree: all of them or none.
         --without leaves a blocked task out.
 clean   Removes the worktrees and the snapshots flok made. Refuses if that
-        would drop unmerged work, unless --discard names the task.
+        would drop unmerged work, unless --discard names the task. A change in
+        the main tree that check would refuse is kept, and the next start is
+        refused until it is put back or accepted with check --mine.
 status  Says where the wave is and which command comes next. Changes nothing.
 
 Exit codes:
   0  done
-  1  refused: the check failed, the results do not apply, or work would be lost
+  1  refused: the check failed, the results do not apply, work would be lost, or
+     the last wave left a change nobody accepted
   2  wrong use: wrong order, unknown task, something unreadable or a full disk;
      the message says what to do, then the same command can be run again
   3  worktrees (or, for one task, the check) are not possible here, or git
@@ -262,9 +265,19 @@ def snapshot(top, leave_out=(), env=None):
 
 
 def git_state(top):
-    """What else of the developer's could change: {what: value}."""
+    """What else of the developer's could change: {what: value}, or {what:
+    {name: value}} where a message can say which one it was."""
     index = git(top, "ls-files", "--stage", "-v", "-z")
+    config = {}
+    for setting in git(top, "config", "--local", "--list", "-z").split(b"\0"):
+        key, _, value = setting.partition(b"\n")
+        if key:  # hashed: a value can be a password
+            name = os.fsdecode(key)
+            config[name] = hashlib.sha256(config.get(name, "").encode() + value).hexdigest()
+    refs = line(top, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/tags")
     return {
+        "a branch or tag": {name: sha for sha, _, name in (l.partition(" ") for l in refs.splitlines())},
+        "the git config": config,
         "the checked-out branch": maybe(top, "symbolic-ref", "-q", "HEAD"),
         "the current commit (HEAD)": maybe(top, "rev-parse", "-q", "--verify", "HEAD"),
         "the index (staged changes)": hashlib.sha256(index).hexdigest(),
@@ -498,8 +511,11 @@ def describe(wave):
         "checked": "run clean" if wave.data["mode"] == "in-place" else "run merge",
         "merging": "merge was interrupted: run merge again to finish it",
         "merged": "run clean",
+        "unresolved": "put back or accept what the last wave left (check lists it), then run start",
         "cleaning": "clean was interrupted: run clean again to finish it",
     }
+    if wave.phase == "unresolved":
+        return "No wave is open, but the last one left changes nobody accepted; next: %s." % nexts[wave.phase]
     return "The wave with tasks %s is in phase `%s`; next: %s." % (
         wave.names(), wave.phase, nexts[wave.phase])
 
@@ -508,6 +524,12 @@ def describe(wave):
 
 def start(wave, numbers, in_place):
     mode = "in-place" if in_place or len(numbers) == 1 else "worktrees"
+    if wave.phase == "unresolved":
+        problems = settled(wave)
+        if problems:
+            raise Stop(REFUSED, "the last wave changed files it does not own, and nobody accepted that. No coder was "
+                                "started: they would become part of the next wave without a word.\n  - %s"
+                       % "\n  - ".join(problems))
     if wave.data is not None and wave.phase != "starting":
         if wave.phase in ("running", "checked") and (numbers, mode) == (wave.numbers, wave.data["mode"]):
             return print_wave(wave, resumed=True)
@@ -596,7 +618,7 @@ def prepare(wave, numbers, mode):
         wave.hold("t%d-start" % number, started[str(number)])
     step("held")
     wave.save(phase="running", base=base, main=base, inner=inner, started=started,
-              git=git_state(wave.top), documents=wave.documents())
+              git=git_state(wave.top), documents=wave.documents(), status=status_fields(wave))
 
 
 def hidden(wave):
@@ -711,21 +733,34 @@ def of_another_flok(path):
         part == ".context" and parts[n + 1] in ("tasks", "active-task.txt") for n, part in enumerate(parts[:-1]))
 
 
-def main_changes(wave, table):
-    """Problems: what changed in the main tree that should not have."""
+def git_changes(wave):
+    """{what changed: its names, if it has any}"""
+    old, now, found = wave.data["git"], git_state(wave.top), {}
+    for what in now:
+        if what in old and old[what] != now[what]:
+            names = []
+            if isinstance(now[what], dict):
+                names = sorted(n for n in set(old[what]) | set(now[what]) if old[what].get(n) != now[what].get(n))
+            found[what] = names
+    return found
+
+
+def main_changes(wave, table, only=None):
+    """Problems: what changed in the main tree that should not have. `only` is
+    what an earlier wave left open: then nothing else counts."""
     problems = []
+    when = "while the wave was open" if only is None else "during the last wave, and nobody accepted it"
     allowed = [t for t in table if t.number in wave.numbers] if wave.in_place else []
     found = wave.main_changes()[0]
     renamed = case_renames(wave.top, {p: f[0] for p, f in found.items() if f[0]})
     for path, (entry, command) in sorted(found.items()):
-        if path in renamed:
-            continue  # reported under its new name
+        if path in renamed or only is not None and path not in only["paths"]:
+            continue  # a rename is reported under its new name
         local = wave.local(path)
         owner = breakdown.owner_of(table, local) if local is not None else None
         if local is not None and any(t.owns(local) for t in allowed) or owner is None and of_another_flok(path):
             continue
-        text = "main tree: %s changed while the wave was open; it belongs to %s.\n" % (
-            wave.shown(path), whose(table, local))
+        text = "main tree: %s changed %s; it belongs to %s.\n" % (wave.shown(path), when, whose(table, local))
         if entry is None:
             text += "    It is a git repo of its own. It was emptied or filled, or git can no longer look into it.\n"
         else:
@@ -735,12 +770,47 @@ def main_changes(wave, table):
         else:
             text += "    If the developer did it: check --mine %s" % shlex.quote(wave.shown(path))
         problems.append(text)
-    now = git_state(wave.top)
-    for what in sorted(now):
-        if now[what] != wave.data["git"][what]:
-            problems.append("main tree: %s changed while the wave was open. No coder may do that. If the "
-                            "developer did it: check --mine-git" % what)
+    for what, names in sorted(git_changes(wave).items()):
+        if only is None or what in only["git"]:
+            problems.append("main tree: %s changed %s%s. No coder may do that. If the developer did it: "
+                            "check --mine-git" % (what, when, ": " + ", ".join(names) if names else ""))
     return problems
+
+
+def status_fields(wave):
+    """What status.json says, or None if it cannot be read."""
+    try:
+        data = json.loads((wave.task_dir / "status.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def status_changes(wave):
+    """Problems: what changed in status.json. The orchestrator may count a retry,
+    add to the history and set the stage while a wave is open."""
+    old, now = wave.data.get("status"), status_fields(wave)
+    if old is None or old == now:
+        return []
+    names = ["it can no longer be read"]
+    if now is not None:
+        names = []
+        for name in sorted(set(old) | set(now)):
+            a, b = old.get(name), now.get(name)
+            fine = a == b or name == "stage" and b == "coding_in_progress"
+            if name == "retry_count" and isinstance(a, int) and isinstance(b, int):
+                fine = b >= a
+            if name == "history" and isinstance(a, list) and isinstance(b, list):
+                fine = b[:len(a)] == a
+            if not fine:
+                names.append(name)
+    return ["%s changed while the wave was open: %s. Only the orchestrator writes it. If a coder did it, put it "
+            "back. If the orchestrator or the developer did it: check --mine %s" % (
+                status_name(wave), ", ".join(names), shlex.quote(status_name(wave)))] if names else []
+
+
+def status_name(wave):
+    return os.path.relpath(str(wave.task_dir / "status.json"), str(wave.project))
 
 
 def take_over(wave, take, inner):
@@ -770,6 +840,9 @@ def take_over(wave, take, inner):
 
 def accept(wave, table, mine, mine_git):
     """Take changes the developer says are theirs into the starting point."""
+    if status_name(wave) in mine:
+        mine = [given for given in mine if given != status_name(wave)]
+        wave.save(status=status_fields(wave))
     if mine:
         found, _, inner = wave.main_changes()
         printed = {wave.shown(path): path for path in found}
@@ -847,15 +920,41 @@ def self_path(wave, number, item):
     return os.path.join(str(wave.work(number)), item.text)
 
 
+def settled(wave):
+    """Problems that the last wave left open. If there are none any more, its
+    record is removed."""
+    problems = main_changes(wave, owners(wave), wave.data["open"])
+    if not problems:
+        wave.save(open=None)
+        remove(wave)
+    return problems
+
+
+def owners(wave):
+    """The task table, or nobody owning anything if it is not usable now."""
+    try:
+        return wave.table()[0]
+    except Stop:
+        return []
+
+
 def check(wave, mine, mine_git):
-    need(wave, "check", "running", "checked")
+    need(wave, "check", "running", "checked", "unresolved")
+    if wave.phase == "unresolved":
+        accept(wave, owners(wave), mine, mine_git)
+        problems = settled(wave)
+        if problems:
+            print("flok check: FAILED. The last wave left these changes:\n  - " + "\n  - ".join(problems))
+            return REFUSED
+        print("flok check: nothing is left open from the last wave. Run start for the next one.")
+        return OK
     if wave.phase == "checked":
         wave.save(phase="running", results={})
         step("reopened")
     table, _ = wave.table()
     accept(wave, table, mine, mine_git)
     step("looking")
-    problems = main_changes(wave, table)
+    problems = main_changes(wave, table) + status_changes(wave)
     for place, digest in sorted(wave.documents().items()):
         if digest != wave.data["documents"].get(place):
             problems.append("%s changed while the wave was open. It is the approved input of every coder; "
@@ -1081,10 +1180,17 @@ def remove(wave):
         step("worktree removed")
         with contextlib.suppress(FileNotFoundError):
             (wave.folder / ("install-t%d.log" % number)).unlink()
+    left = wave.data.get("open")  # then what it takes to settle that stays
     if wave.top is not None:
         for ref in line(wave.top, "for-each-ref", "--format=%(refname)", wave.refs).split():
+            if left and ref == wave.refs + "main":
+                continue
             git(wave.top, "update-ref", "-d", ref)
     step("refs removed")
+    if left:
+        wave.save(phase="unresolved", tasks=[])
+        step("left open")
+        return
     if (wave.folder / "inner").is_dir():
         shutil.rmtree(str(wave.folder / "inner"))
     with contextlib.suppress(FileNotFoundError):
@@ -1115,6 +1221,11 @@ def clean(wave, discard):
         raise Stop(REFUSED, "a merge was interrupted. " + describe(wave))
     if wave.phase == "cleaning":
         return finish_clean(wave)
+    if wave.phase == "unresolved":
+        problems = settled(wave)
+        print("flok clean: %s" % ("these changes are still open:\n  - " + "\n  - ".join(problems)
+                                  if problems else "nothing is left open"))
+        return OK
     for number in discard:
         if number not in wave.numbers:
             raise Stop(WRONG, "--discard %d: that task is not in this wave" % number)
@@ -1134,13 +1245,28 @@ def clean(wave, discard):
             raise Stop(REFUSED, "these worktrees hold work that is not in the main tree. Nothing was "
                                 "removed:\n" + "\n".join(lost))
     # From here on a half-deleted worktree is not work that could be lost.
-    wave.save(phase="cleaning")
+    left = None
+    if wave.phase in ("running", "checked"):
+        # A stray edit must not slip into the next wave's starting point.
+        table = owners(wave)
+        if main_changes(wave, table):
+            allowed = [t for t in table if t.number in wave.numbers] if wave.in_place else []
+            left = {"git": sorted(git_changes(wave)),
+                    "paths": sorted(p for p in wave.main_changes()[0] if not (
+                        wave.local(p) is not None and any(t.owns(wave.local(p)) for t in allowed)))}
+    wave.save(phase="cleaning", open=left)
     step("cleaning")
     return finish_clean(wave)
 
 
 def finish_clean(wave):
+    left = wave.data.get("open")
     remove(wave)
+    if left:
+        print("flok clean: the wave is closed. These changes in the main tree are kept as they are, but nobody has "
+              "accepted them, and the next start is refused until that is settled:\n  - "
+              + "\n  - ".join(main_changes(wave, owners(wave), left)))
+        return OK
     print("flok clean: the worktrees and snapshots of this wave are removed")
     return OK
 
@@ -1183,7 +1309,7 @@ def main(argv):
             command.add_argument("--mine", action="append", default=[], metavar="PATH",
                                  help="the developer changed this file in the main tree")
             command.add_argument("--mine-git", action="store_true",
-                                 help="the developer changed the branch, index, commits or stash")
+                                 help="the developer changed branches, tags, commits, index, stash or config")
         elif name == "merge":
             command.add_argument("--without", action="append", default=[], type=int, metavar="N")
         elif name == "clean":

@@ -1,5 +1,88 @@
 # Implementation progress
 
+## F3: task file ownership and parallel coders in worktrees
+
+Status: **COMPLETED** on branch `flok-f3`, 20 Dec 2026, not merged. Spec: `docs/milestones/F3.md`. **GitHub CI is outstanding**: the account's billing limit blocks it, so its steps were run locally instead (below).
+
+### Done when
+
+| Line | Result | Evidence |
+| --- | --- | --- |
+| Two tasks run in parallel on the Flutter fixture with no conflicts, and the merged build passes | Pass | Smoke run below: both coders dispatched in one message, 23.2 s of overlap, build, test and lint passed on the merged tree |
+| A coder that edits a file it does not own is caught by the script, not by an agent | Pass | `tests/test_worktrees.py`, class `Ownership`: in the worktree, committed there, and in the main tree. Not seen live: no coder strayed in the smoke run |
+| The developer's uncommitted work is untouched in every tested outcome | Pass | `tests/test_worktrees.py`: files, index, branch, stash, log and git config compared after start, check, merge, failure, clean, and a kill at every step. Smoke run: staged, unstaged and untracked files unchanged |
+| F1 and F2 tests still pass, unedited | Pass | `git diff main` is empty for every test file that existed before F3 |
+| The CI steps pass from a fresh clone | Pass locally | Table under "CI steps, run locally" |
+| README and this entry | Done | `README.md`, "File ownership and waves" |
+
+### Tests first
+
+The acceptance tests were committed before any implementation (55a4f58). Against F2's code plus the tests: 159 tests, 109 failures and 4 errors (subtests are counted one by one), all in the new files.
+
+**One acceptance test file was corrected, with approval, on 20 Dec 2026** (bae3a42, 93561e9), after `scripts/worktrees.py` was written and 47 of its 50 tests passed:
+
+- The helper that compares the main tree before and after skipped `.flok/` and `.context/` only at the repo root, so with the project in a subfolder it compared flok's own files. It now skips them in the project folder the test uses, and nowhere else: a stray one fails.
+- "If one patch does not apply" blocked a file through `.git/info/exclude`, which worktrees share, so merge refused earlier for another reason. It now uses a git-ignored file of the developer's where a coder force-adds one. What the test requires is the same.
+
+### CI steps, run locally
+
+Both steps of `.github/workflows/tests.yml`, from a fresh clone:
+
+| System | Python | Unit tests | Contract examples |
+| --- | --- | --- | --- |
+| Linux (Docker `python:3.9`) | 3.9.25 | 159 pass | ok |
+| Linux (Docker `python:3`) | 3.15.3 | 159 pass | ok |
+| macOS | 3.9.6 | 159 pass | ok |
+| macOS (`uv`) | 3.15.2 | 159 pass | ok |
+
+The containers are Debian, not the Ubuntu images the workflow names.
+
+### Smoke test
+
+`bash tests/smoke_f3.sh`, 20 Dec 2026, macOS, Claude Code 2.1.353, Flutter 3.47.7, on the subscription sign-in (the script checks this), code at bd8bfef. One run, passed first time, 13 minutes.
+
+```
+coder dispatches per message: [2, 1]
+coder 1 and 2 overlapped for 23.2 s; hook cwd seen: ['.../tiny-flutter']
+written by the two coders: [['.flok/worktrees/2026-12-20-voices/t1/lib/shout.dart'], ['.flok/worktrees/2026-12-20-voices/t2/lib/whisper.dart']]
+order: both coders stopped, check, merge, third coder
+last check run: {'build': 'passed', 'test': 'passed', 'lint': 'passed'} stage: review_approved
+flutter analyze and flutter test pass on the merged project
+PASS
+```
+
+Order of the main session's calls: `tasks.py`, `start 1,2`, two coders, `check`, `merge`, `clean`, `run_checks.py`, `tasks.py`, `start 3`, one coder, `check`, `clean`, `run_checks.py`, Tester, Reviewer. It stopped at `review_approved` and asked before shipping.
+
+flok did not write to `~/.agentkit`: `events.py` was denied in the session and never ran.
+
+### Choices that differ from the spec (approved in the plan, or asked for at approval)
+
+| Spec | What was built |
+| --- | --- |
+| Every fix round in the main tree | An ownership failure is repaired in the same worktree, because nothing is merged yet. Rounds after a merge run in the main tree |
+| A `wave` key in `status.json` if needed | Not needed. `scripts/worktrees.py` keeps `.flok/worktrees/<task>/wave.json` |
+| Worktrees hidden through `.git/info/exclude` | A `.gitignore` with `*` inside `.flok/worktrees/` |
+| The breakdown checked before approval | The table is in the architecture draft; `03-tasks.md` is a copy, checked with `--against` |
+| All or nothing | Also `merge --without <n>` for a blocked task; its work stays until the developer lets it go |
+| Static cases in `tests/test_static.py` | In `tests/test_static_f3.py`, so that the F1 file stays unedited |
+| Guard changed only if a worktree needs it | It now blocks pushes of `refs/flok/` and any push from a coder's worktree, because snapshots can hold an untracked `.env` |
+| (not in the spec) | `.context/` and `.flok/` are left out of snapshots and worktrees; coders get absolute paths |
+| (not in the spec) | The install command is not run in worktrees of Python projects: `pip install -e .` would point the developer's environment at a folder that is then deleted |
+
+### Findings for the PR description
+
+In `docs/orchestrator.md`, "Parallel coders (F3)": parallel Agent calls, what `cwd` a hook sees, the subagent's name in the hook input, and why `isolation: worktree` was not used.
+
+### Not done, and limits
+
+- **Not merged.** That is yours.
+- **Tested by script only, not in a live session:** a failed ownership check and its repair, `NEEDS_CHANGE`, resuming in the middle of a wave, a coder that fails or is stopped, and background coders. The scripts under them are unit-tested; what the orchestrator does with them is text in `commands/flok.md` §8.
+- **A change to a file git ignores is not seen**, and coder A writing coder B's own file inside B's worktree looks like B's work.
+- **Snapshot contents stay in `.git/objects`** after the refs are deleted, unreachable, until git tidies up. The README says how to avoid or remove them.
+- **The guard sees only a flok session.** A `git push --mirror` typed in the developer's own terminal during a wave would send the snapshots.
+- **Checks in a worktree are the coder's own.** The run that counts is the one on the merged tree.
+- The smoke session had 12 refused calls, most of them compound shell commands. None stopped a coder: both got through with plain ones.
+
 ## F2: stack profiles, orchestrator-run checks and guard hooks
 
 Status: **COMPLETED** on branch `flok-f2`, 19 Dec 2026. PR #2 open against `main`, not merged. Spec: `docs/milestones/F2.md`.

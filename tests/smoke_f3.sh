@@ -23,6 +23,12 @@
 # and cwd. ~/.agentkit is shared with other jobs: hooks/events.py is denied in
 # the session, and that folder is only read, to look for this task's name.
 #
+# If you use an approval hook (a PreToolUse or PermissionRequest hook that asks
+# you on another device, such as Glancio), it also runs in this unattended
+# session. Each call that needs approval can then wait up to 590 s for your
+# answer. The script does not change or go around such a hook: answer it, or
+# allow for the wait in the time limit.
+#
 # Time limit in seconds: FLOK_SMOKE_RUN_TIMEOUT, default 3600.
 set -u
 

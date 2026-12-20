@@ -110,7 +110,17 @@ Your branch, commits, index and stash are never written, and your uncommitted wo
 - Deleting a ref does not erase the file contents at once. They stay in `.git/objects`, unreachable and never pushed, until git tidies up (after about two weeks by default; `git gc --prune=now` does it right away, for everything unreachable in the repo).
 - The way to keep a secret out altogether is to add the file to `.gitignore`. Coders then do not see it either.
 
-Limits: a change to a file that git ignores is not seen by the check. If you edit files while a wave is open, the check stops and asks whether the change is yours. If one coder writes into another coder's worktree, in a file that other coder owns, git cannot tell the two apart.
+**When the check stops.** If you edit files while a wave is open, the check cannot tell you from a coder, so it stops and asks. If it was you, the change is accepted with the path the message prints, anywhere in the repo (`../api/x.go` if the project is a subfolder), and your branches, tags, commits, index, stash and git config with `--mine-git`. If nobody settles a change before the wave is closed, the next wave does not start until somebody does. Edits inside submodules and other git repos in the project are seen as well. If you keep other worktrees in there, such as `.claude/worktrees/`, and work in them meanwhile, put that folder in `.gitignore`.
+
+**Limits.** The check does not see:
+
+- a file that git ignores, or one marked `skip-worktree` or `assume-unchanged` (a merge into one of those is refused);
+- which coder it was, if one writes into another coder's worktree in a file that other coder owns;
+- what is inside a repo that git cannot read, or one that has no commit. It says which repo instead of "passed";
+- `.context/` and `.flok/` folders, of this or another flok project in the repo, except for the approved documents, the profile and `status.json`. In `status.json`, a retry counted up and an added history entry look like the orchestrator's;
+- `.git/hooks`, `.git/info/exclude` and the branches or config of a repo inside this one.
+
+Other things to know: if git refuses the snapshot (an unreadable file, a nested repo with no commit, `core.safecrlf`, an untracked file outside a sparse checkout), tasks run one at a time without the ownership check, and flok says so. A file with mode 0600 keeps it after a merge, but its copy in a coder's worktree has normal permissions. A coder that adds a `.gitattributes` can be blamed for files git then normalises. Two sessions that continue the same task at once would both send coders into the same folders.
 
 ### The guard hook
 
@@ -123,7 +133,7 @@ It is on only while a flok task is active in the project: `.context/active-task.
 | A push to `main` or `master` | `git push origin main`, `git push origin HEAD:main`, a bare `git push` while on `main`, `--all`, `--mirror` |
 | Any force push | `-f`, `--force`, `--force-with-lease`, `git push origin +branch` |
 | `git reset --hard` when the branch has commits that are on no remote | |
-| A push of flok's snapshots, or any push from a coder's worktree | `git push origin refs/flok/...`, `git push origin 'refs/*:refs/*'` |
+| A push of flok's snapshots under any name, or any push from a coder's worktree | `git push origin refs/flok/...`, `git push origin 'refs/*:refs/*'`, a snapshot's hash, a branch that contains one, `--git-dir`, a `remote.<name>.push` or `mirror` setting |
 | A recursive `rm` outside the repo | `rm -rf /tmp/x`, `rm -rf ../other` |
 | A Write or Edit outside the repo root | `../outside.txt`, `~/.claude/...` |
 

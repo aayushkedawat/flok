@@ -76,12 +76,41 @@ In `docs/orchestrator.md`, "Parallel coders (F3)": parallel Agent calls, what `c
 ### Not done, and limits
 
 - **Not merged.** That is yours.
-- **Tested by script only, not in a live session:** a failed ownership check and its repair, `NEEDS_CHANGE`, resuming in the middle of a wave, a coder that fails or is stopped, and background coders. The scripts under them are unit-tested; what the orchestrator does with them is text in `commands/flok.md` §8.
+- **Tested by script only, not in a live session:** `NEEDS_CHANGE`, a coder that fails or is stopped, and background coders. (A failed ownership check with its repair, and resuming mid-wave, were seen live in the review, below.) The scripts under them are unit-tested; what the orchestrator does with them is text in `commands/flok.md` §8.
 - **A change to a file git ignores is not seen**, and coder A writing coder B's own file inside B's worktree looks like B's work.
 - **Snapshot contents stay in `.git/objects`** after the refs are deleted, unreachable, until git tidies up. The README says how to avoid or remove them.
 - **The guard sees only a flok session.** A `git push --mirror` typed in the developer's own terminal during a wave would send the snapshots.
 - **Checks in a worktree are the coder's own.** The run that counts is the one on the merged tree.
 - The smoke session had 12 refused calls, most of them compound shell commands. None stopped a coder: both got through with plain ones.
+
+### Review fixes (20 Dec 2026)
+
+An independent review of 857e6ea found two reasons not to merge and a list of follow-ups. All were fixed or written down as limits. Tests first: d0a6ea9, 75 failures and 2 errors, in new files (`tests/test_*_review.py`). No test file that existed before was edited.
+
+| Finding | Now |
+| --- | --- |
+| `--mine` did not take a path outside the project folder (monorepo) | Takes the path the message prints, anywhere in the repo, and folders and absolute paths. Files of another flok project in the repo are no alarm |
+| An edit inside a submodule or nested repo passed the check | Named, with the command that puts it back. A repo git cannot look into is reported instead of "passed". Nothing is written to the inner repo |
+| A blank line in the table dropped tasks; `Files touched` turned ownership off; a folder without `/` was accepted | Errors that say what to write |
+| `start` had no way on if git refused the snapshot; a full disk gave a traceback | Code 3 with the cause, then one task at a time without the check, and flok says so. A full disk is code 2 with a message |
+| `commands/flok.md` left gaps | Row of a left-out task, `coding_done`, every code of `start`, partial work in a wave of one |
+| False alarms: `readme.md` for `README.md`, case-only renames, symlinked folders | Accepted; a case-only rename arrives in the main tree |
+| `clean` then `start` accepted a stray edit | The next `start` is refused until the edit is put back or accepted |
+| Modes, refs shared between checkouts, a kill during `clean`, `skip-worktree` files | Mode kept; refs per checkout and project; `clean` resumes; refused before merging |
+| The guard let a snapshot through by hash or with `--git-dir` | Blocked, also through a branch that contains one or a `remote.<name>.push` or `mirror` setting |
+| A coder's branches, tags, git config and `status.json` edits were not seen | Reported by `check` |
+
+**Evidence**, code at ee0c4b8. Both CI steps from a fresh clone, 212 tests: Linux (Docker) Python 3.9.25 and 3.15.3, one test skipped because it needs a file system that ignores letter case; macOS Python 3.9.6 and 3.15.2. The review's probes were run again on macOS: 45 waves with random kills, a full disk at each step, 24 git settings and filters, the five procedure cases. They found two mistakes in the fixes (sha256 repos, a nearly full disk), fixed in 95a65be.
+
+**Live runs, by the reviewer, before these fixes:** a stray edit planted by a hook was caught by the script, undone by the coder, and the wave merged; a wave cut off half way was resumed and finished. No new live run was made after the fixes: the orchestrator's steps for an ordinary wave are the same, and its writes to `status.json` in those transcripts are ones the new check allows.
+
+**Left as it is, and written down in the README under "Limits":** files git ignores, `skip-worktree` files in the ownership check, `.git/hooks` and `.git/info/exclude`, branches and config of inner repos, a coder's added history entry in `status.json`, two sessions on one task. Not in the README:
+
+- The refusal after an unsettled change belongs to its task folder. Another flok task in the same project does not know of it.
+- A push with `--tags` can send a tag a coder put on a snapshot. `check` reports the tag first. The guard does not read a `GIT_DIR=` in front of a command.
+- `tasks.py` refuses statuses such as `done ✅` and ranges such as `1-2` in old tables, with a message. Patterns such as `{a,b}.txt` are taken as file names.
+- A file a coder creates outside a sparse checkout fails the check with git's own message.
+- Windows: `scripts/worktrees.py` needs `fcntl`, as before.
 
 ## F2: stack profiles, orchestrator-run checks and guard hooks
 

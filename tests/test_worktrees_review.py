@@ -381,6 +381,44 @@ class Merge(Base):
                 git(self.repo, "update-index", "--no-" + flag, "lib/a.txt")
 
 
+class Sha256(Base):
+    def test_a_wave_with_a_deletion_and_a_case_only_rename(self):
+        first.shutil.rmtree(str(self.repo / ".git"))
+        try:
+            git(self.repo, "init", "-q", "-b", "main", "--object-format=sha256")
+        except subprocess.CalledProcessError:
+            self.skipTest("this git has no sha256 repos")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "first")
+        trees = self.start()
+        self.code(trees)
+        os.rename(str(trees[1] / "lib/a.txt"), str(trees[1] / "lib/A.txt"))
+        self.wave() if self.folds else self.refused("check", needles=["lib/A.txt"])
+
+
+class NearlyFull(Base):
+    def test_git_error_on_a_nearly_full_disk_is_not_called_a_refusal(self):
+        self.nested("vendor/empty", commit=False)
+        code = ("import collections, sys; sys.path.insert(0, sys.argv[1]); import worktrees\n"
+                "free = collections.namedtuple('usage', 'total used free')(9, 9, 1000)\n"
+                "worktrees.shutil.disk_usage = lambda path: free\n"
+                "sys.exit(worktrees.main(sys.argv[2:]))")
+        proc = subprocess.run([sys.executable, "-c", code, str(first.SCRIPTS)]
+                              + self.args("start", "--tasks", "1,2"), capture_output=True, encoding="utf-8")
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("disk is full", proc.stdout)
+
+
+class Output(Base):
+    def test_names_that_the_terminal_cannot_show(self):
+        self.code(self.start())
+        env = dict(os.environ, PYTHONIOENCODING="ascii")
+        for command in ("check", "merge", "clean"):
+            proc = subprocess.run([sys.executable, str(first.WORKTREES)] + self.args(command),
+                                  capture_output=True, env=env)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+
 class Checkouts(Base):
     def test_two_checkouts_of_one_repo_do_not_share_refs(self):
         other = self.base / "other"

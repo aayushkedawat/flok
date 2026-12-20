@@ -74,8 +74,6 @@ OK, REFUSED, WRONG, NOT_HERE = range(4)
 # The Bash tool stops a call after at most 600 seconds.
 INSTALL_LIMIT = 540
 AGAIN = "\nThe disk is full. Free some space, then run the same command again."
-NO_SHA = "0" * 40
-NOTHING = ("000000", NO_SHA)
 LINK, REPO_IN_REPO = "120000", "160000"
 
 
@@ -89,8 +87,12 @@ class GitError(Exception):
     pass
 
 
-def disk_full(error):
-    return "No space left on device" in str(error) or "Disk quota exceeded" in str(error)
+def disk_full(error, place=None):
+    """With `place`, also if hardly anything is free there: git does not always
+    say why it could not write."""
+    if "No space left on device" in str(error) or "Disk quota exceeded" in str(error):
+        return True
+    return place is not None and shutil.disk_usage(str(place)).free < 16 * 1024 * 1024
 
 
 def step(name):
@@ -118,7 +120,10 @@ def git(cwd, *args, **options):
     except OSError as error:
         raise GitError("git could not be run: %s" % error)
     if proc.returncode != 0:
-        raise GitError("git %s failed: %s" % (args[0], os.fsdecode(proc.stderr).strip()))
+        said = os.fsdecode(proc.stderr).strip().splitlines()
+        if len(said) > 12:  # one line per file, sometimes
+            said = said[:6] + ["..."] + said[-5:]
+        raise GitError("git %s failed: %s" % (args[0], "\n".join(said)))
     return proc.stdout
 
 
@@ -238,12 +243,12 @@ def names_on_disk(top, index, env):
         if folder != path and folder not in there:
             fixed[path] = folder
     if fixed:
-        wanted = {}
-        for entry in git(top, "ls-files", "--stage", "-z", index=index, env=env).split(b"\0"):
+        wanted, about = {}, ""
+        for entry in [e for e in git(top, "ls-files", "--stage", "-z", index=index, env=env).split(b"\0") if e]:
             about, _, path = os.fsdecode(entry).partition("\t")
             if path in fixed:
                 wanted[fixed[path]] = about
-        data = ["0 %s\t%s\0" % (NO_SHA, path) for path in fixed]
+        data = ["0 %s\t%s\0" % ("0" * len(about.split(" ")[1]), path) for path in fixed]
         data += ["%s\t%s\0" % (about, path) for path, about in wanted.items()]
         git(top, "update-index", "-z", "--index-info", index=index, env=env,
             data=b"".join(os.fsencode(d) for d in data))
@@ -568,8 +573,8 @@ def start(wave, numbers, in_place):
     try:
         prepare(wave, numbers, mode)
     except GitError as error:
-        if disk_full(error):
-            raise
+        if disk_full(error, wave.project):
+            raise Stop(WRONG, "%s%s" % (error, AGAIN))
         remove(wave)
         raise Stop(NOT_HERE, "git refused, so this wave cannot start here: %s\nNo coder was started and the main "
                              "tree is untouched. Fix the cause and run start again, or run the tasks one at a "
@@ -1092,6 +1097,7 @@ def write_result(wave):
     wanted = changes(wave.top, main, target)
 
     renamed = case_renames(wave.top, wanted)
+    nothing = ("000000", "0" * len(main))
 
     def look():
         """(the tree now, its files, files still to write, files that are
@@ -1100,7 +1106,7 @@ def write_result(wave):
         now = listing(wave.top, tree)
         missing, broken = [], []
         for path, entry in wanted.items():
-            is_now = now.get(path, NOTHING)
+            is_now = now.get(path, nothing)
             if path in renamed:
                 continue
             if path in renamed.values():
@@ -1351,4 +1357,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main(sys.argv[1:]))

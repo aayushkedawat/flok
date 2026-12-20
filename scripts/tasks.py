@@ -18,6 +18,11 @@ differ only in letter case or Unicode form are the same file), if a path leads
 out of the project (a symlink counts), is under .context/, .flok/ or .git/, or
 is ignored by git, and if a dependency is unknown or circular.
 
+Nothing is dropped or weakened in silence: rows that a blank line or a comment
+cuts off from the table, a second task table, a header that looks like `Files`
+but is not, a folder written without its `/` and a row with too many cells are
+errors too.
+
 --against also checks that the other file's table has the same tasks, files
 and dependencies.
 
@@ -119,22 +124,64 @@ def cells(line):
     return parts
 
 
+def is_task_header(found):
+    return {"#", "task", "depends on", "status"} <= {c.lower() for c in found or []}
+
+
+def is_divider(found):
+    return bool(found) and all(re.match(r"^:?-+:?$", c) for c in found)
+
+
 def find_table(text):
-    """(column index by name, rows) of the first task table."""
+    """(header cells, rows, numbers of later lines that look like cut-off rows)
+    of the first task table."""
     lines = text.splitlines()
     for i, line in enumerate(lines):
-        names = [c.lower() for c in cells(line) or []]
-        if not {"#", "task", "depends on", "status"} <= set(names):
+        names = cells(line)
+        if not is_task_header(names):
             continue
-        rows = []
-        for row in lines[i + 1:]:
-            found = cells(row)
+        rows, end = [], len(lines)
+        for n in range(i + 1, len(lines)):
+            found = cells(lines[n])
             if found is None:
+                end = n
                 break
-            if not all(re.match(r"^:?-+:?$", c) for c in found):
+            if not is_divider(found):
                 rows.append(found + [""] * (len(names) - len(found)))
-        return {name: n for n, name in enumerate(names)}, rows
-    return None, []
+        return names, rows, cut_off(lines, end)
+    return None, [], []
+
+
+def cut_off(lines, start):
+    """Line numbers (from 1) after the task table that look like its rows: they
+    are in no table of their own, or in a second task table."""
+    found, fenced, own = [], False, False
+    for n in range(start, len(lines)):
+        text = lines[n].strip()
+        if text.startswith(("```", "~~~")):
+            fenced = not fenced
+        row = None if fenced else cells(text)
+        if row is None:
+            own = False
+            if not fenced and re.match(r"^[0-9]+\s*\|", text):
+                found.append(n + 1)
+        elif is_task_header(row):
+            found.append(n + 1)
+        elif n + 1 < len(lines) and is_divider(cells(lines[n + 1])):
+            own = True  # the header of some other table
+        elif not own and not is_divider(row) and re.match(r"^[0-9]+$", row[0] if row else ""):
+            found.append(n + 1)
+    return found
+
+
+def looks_like_files(name):
+    """True for a header that was probably meant to be `Files`."""
+    name = name.lower()
+    if re.search(r"file|path", name):
+        return True
+    want = "files"
+    return name != want and (sorted(name) == sorted(want) or any(
+        name in (want[:i] + want[i + 1:], want[:i] + name[i:i + 1] + want[i + 1:]) for i in range(len(want))))
 
 
 def read_path(text, project):
@@ -177,16 +224,52 @@ def ignored_paths(project, paths):
     return [os.fsdecode(p) for p in proc.stdout.split(b"\0") if p]
 
 
-def parse(text, project):
-    """(tasks, whether there is a Files column). Raises Bad."""
-    columns, rows = find_table(text)
-    if columns is None:
+def wrong_kind(task, project):
+    """Problems with folders written as files and the other way round. A task
+    that turns one into the other lists both, which is fine."""
+    problems = []
+    for entry in task.entries:
+        place = os.path.join(str(project), entry.text.rstrip("/"))
+        if os.path.islink(place) or any(
+                e.folder != entry.folder and e.text.rstrip("/") == entry.text.rstrip("/") for e in task.entries):
+            continue
+        if not entry.folder and os.path.isdir(place):
+            problems.append("task %d: %s is a folder; write `%s/` to own everything in it, or list its files"
+                            % (task.number, entry.text, entry.text))
+        elif entry.folder and os.path.isfile(place):
+            problems.append("task %d: %s is a file, not a folder; write `%s`"
+                            % (task.number, entry.text, entry.text.rstrip("/")))
+    return problems
+
+
+def parse(text, project, look=True):
+    """(tasks, whether there is a Files column). Raises Bad. With `look` false
+    it does not matter whether a path is a file or a folder right now: while a
+    wave is open, that can be a coder's doing."""
+    names, rows, stray = find_table(text)
+    if names is None:
         raise Bad(["no task table found. It needs the header: "
                    "| # | Task | Files | Depends on | Status | Notes |"])
+    problems = []
+    if stray:
+        problems.append(
+            "line %s: this looks like a row of the task table, but it is not part of it. Keep all tasks in one "
+            "table: no blank line, comment or second header between its rows, and a | at the start of each"
+            % ", ".join(str(n) for n in stray))
     if not rows:
-        raise Bad(["the task table has no rows"])
+        raise Bad(problems or ["the task table has no rows"])
+    columns = {}
+    for n, name in enumerate(names):
+        if name.lower() in columns and name:
+            problems.append("the header %r is in the task table twice" % name)
+        columns.setdefault(name.lower(), n)
     ownership = "files" in columns
-    problems, tasks, by_number = [], [], {}
+    if not ownership:
+        close = [name for name in names if looks_like_files(name)]
+        if close:
+            problems.append("the task table has the header %r; write exactly `Files`, or the files of the "
+                            "tasks are not checked" % close[0])
+    tasks, by_number = [], {}
 
     for row in rows:
         number = row[columns["#"]]
@@ -216,6 +299,10 @@ def parse(text, project):
         tasks.append(task)
         if not ownership:
             continue
+        if len(row) > len(names):
+            problems.append("task %d has %d cells, but the header has %d; write a | inside a cell as \\|"
+                            % (number, len(row), len(names)))
+            continue
         cell = row[columns["files"]]
         found = re.findall(r"`([^`]+)`", cell)
         rest = re.sub(r"`[^`]+`", "", cell)
@@ -230,6 +317,8 @@ def parse(text, project):
                 task.entries.append(entry)
             else:
                 problems.append("task %d: %s %s" % (number, path, entry))
+        if look:
+            problems += wrong_kind(task, project)
 
     for task in tasks:
         for number in task.depends:
@@ -325,12 +414,12 @@ def next_wave(tasks, limit):
     return ready[:limit], waiting
 
 
-def load(path, project):
+def load(path, project, look=True):
     try:
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, ValueError) as error:
         raise Unreadable("cannot read %s: %s" % (path, error))
-    return parse(text, project)
+    return parse(text, project, look)
 
 
 def main(argv):

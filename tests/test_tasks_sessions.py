@@ -28,6 +28,12 @@ class OldTables(first.Base):
                 self.refused(HEAD.replace("Files", name) + row(1, "`a`"), "`Files`", name)
 
 
+class Procedure(static.Case):
+    def test_a_repo_or_folder_is_never_deleted(self):
+        check = static.read("commands", "flok.md").split("5. **Check", 1)[1].split("6. **Merge", 1)[0]
+        self.has(check, "never delete", "whole repo or folder", "not theirs")
+
+
 class Readme(static.Case):
     def test_limits_about_other_sessions(self):
         limits = static.read("README.md").split("**Limits.**", 1)[1].split("### The guard hook", 1)[0]

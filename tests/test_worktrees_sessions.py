@@ -421,20 +421,22 @@ class StillReported(Base):
 
 
 class Messages(Base):
-    def test_new_repo_is_put_back_with_a_command_that_works(self):
-        self.start()
-        made = self.nested("pkg/made by it's coder")
-        out = self.refused("check", needles=["pkg/made by it", "rm -rf -- "]).stdout
-        line = next(l.strip() for l in out.splitlines() if l.strip().startswith("rm -rf -- "))
-        subprocess.run(line, shell=True, check=True, stdin=subprocess.DEVNULL)
-        self.assertFalse(made.exists())
-        self.ok("check")
-
-    def test_new_repo_inside_a_repo_inside(self):
+    def test_new_repo_is_named_but_no_command_deletes_it(self):
         self.nested("pkg/inner")
-        self.start()
-        self.nested("pkg/inner/made")
-        self.refused("check", needles=["rm -rf -- "])
+        for wave in ("1,2", "1"):
+            for name in ("pkg/made by it's coder", "pkg/inner/made"):
+                with self.subTest(wave=wave, name=name):
+                    self.start(wave)
+                    made = self.nested(name)
+                    out = self.refused("check", needles=["main tree: %s changed" % name, "move or remove it",
+                                                         "themselves", "check --mine "]).stdout
+                    self.assertNotRegex(out, r"(?m)^\s*(rm|mv|git) ")
+                    self.assertNotIn("rm -", out)
+                    out = self.ok("clean", *([] if wave == "1" else ["--discard", "1", "--discard", "2"])).stdout
+                    self.assertNotIn("rm -", out)
+                    self.assertTrue((made / "in.txt").exists())
+                    shutil.rmtree(str(made))  # the developer does
+                    self.ok("check")
 
     def test_status_json_coder_progress(self):
         path = self.task_dir / "status.json"

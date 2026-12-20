@@ -100,7 +100,7 @@ An independent review of 857e6ea found two reasons not to merge and a list of fo
 | The guard let a snapshot through by hash or with `--git-dir` | Blocked, also through a branch that contains one or a `remote.<name>.push` or `mirror` setting |
 | A coder's branches, tags, git config and `status.json` edits were not seen | Reported by `check` |
 
-**Evidence**, code at ee0c4b8. Both CI steps from a fresh clone, 212 tests: Linux (Docker) Python 3.9.25 and 3.15.3, one test skipped because it needs a file system that ignores letter case; macOS Python 3.9.6 and 3.15.2. The review's probes were run again on macOS: 45 waves with random kills, a full disk at each step, 24 git settings and filters, the five procedure cases. They found two mistakes in the fixes (sha256 repos, a nearly full disk), fixed in 95a65be.
+**Evidence**, code at ee0c4b8. Both CI steps from a fresh clone, 212 tests: Linux (Docker) Python 3.9.25 and 3.15.3, one test skipped because it needs a file system that ignores letter case; macOS Python 3.9.6 and 3.15.2. The review's probes were run again on macOS: 45 waves with random kills, a full disk at each step, about two dozen git settings and filters, the five procedure cases. They found two mistakes in the fixes (sha256 repos, a nearly full disk), fixed in 95a65be.
 
 **Live runs, by the reviewer, before these fixes:** a stray edit planted by a hook was caught by the script, undone by the coder, and the wave merged; a wave cut off half way was resumed and finished. No new live run was made after the fixes: the orchestrator's steps for an ordinary wave are the same, and its writes to `status.json` in those transcripts are ones the new check allows.
 

@@ -133,6 +133,7 @@ class AgentFiles(unittest.TestCase):
                 "flok-github-expert",
                 "flok-product-manager",
                 "flok-reviewer",
+                "flok-security",
                 "flok-tester",
             ],
         )

@@ -1,0 +1,16 @@
+{"protocolVersion":"0.1.1","runnerVersion":null,"pid":71533,"type":"start","time":0}
+{"suite":{"id":0,"platform":"vm","path":"/work/test/total_test.dart"},"type":"suite","time":0}
+{"test":{"id":1,"name":"loading /work/test/total_test.dart","suiteID":0,"groupIDs":[],"metadata":{"skip":false,"skipReason":null},"line":null,"column":null,"url":null},"type":"testStart","time":0}
+{"count":1,"time":2,"type":"allSuites"}
+{"testID":1,"result":"success","skipped":false,"hidden":true,"type":"testDone","time":3379}
+{"group":{"id":2,"suiteID":0,"parentID":null,"name":"","metadata":{"skip":false,"skipReason":null},"testCount":3,"line":null,"column":null,"url":null},"type":"group","time":3381}
+{"group":{"id":3,"suiteID":0,"parentID":2,"name":"total","metadata":{"skip":false,"skipReason":null},"testCount":3,"line":12,"column":3,"url":"file:///work/test/total_test.dart"},"type":"group","time":3381}
+{"test":{"id":4,"name":"total counts every item","suiteID":0,"groupIDs":[2,3],"metadata":{"skip":false,"skipReason":null},"line":13,"column":5,"url":"file:///work/test/total_test.dart"},"type":"testStart","time":3381}
+{"testID":4,"error":"Expected: <11>\n  Actual: <8>\n","stackTrace":"package:matcher                                     expect\npackage:flutter_test/src/widget_tester.dart 473:18  expect\ntest/total_test.dart 14:7                           main.<fn>.<fn>\n","isFailure":true,"type":"error","time":3399}
+{"testID":4,"result":"failure","skipped":false,"hidden":false,"type":"testDone","time":3400}
+{"test":{"id":5,"name":"total empty is zero","suiteID":0,"groupIDs":[2,3],"metadata":{"skip":false,"skipReason":null},"line":16,"column":5,"url":"file:///work/test/total_test.dart"},"type":"testStart","time":3400}
+{"testID":5,"result":"success","skipped":false,"hidden":false,"type":"testDone","time":3401}
+{"test":{"id":6,"name":"total throws","suiteID":0,"groupIDs":[2,3],"metadata":{"skip":false,"skipReason":null},"line":19,"column":5,"url":"file:///work/test/total_test.dart"},"type":"testStart","time":3401}
+{"testID":6,"error":"Null check operator used on a null value","stackTrace":"test/total_test.dart 21:8  main.<fn>.<fn>\n","isFailure":false,"type":"error","time":3408}
+{"testID":6,"result":"error","skipped":false,"hidden":false,"type":"testDone","time":3408}
+{"success":false,"type":"done","time":3415}

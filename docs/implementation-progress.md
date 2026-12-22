@@ -41,7 +41,7 @@ Both steps of `.github/workflows/tests.yml`, from a fresh clone of e30cbe5 (befo
 | Linux (Docker `python:3.9`) | 3.9.25 | 357 run, 356 pass, 1 skipped (letter case, F3) | ok |
 | Linux (Docker `python:3`) | 3.15.3 | 357 run, 356 pass, 1 skipped (letter case, F3) | ok |
 | macOS | 3.9.6 | 357 run, 356 pass | ok |
-| macOS | 3.14 | FINAL_MAC_CURRENT | ok |
+| macOS | 3.14.6 | 357 pass, on 6ef9e3b (with this entry), 3376 s | ok |
 
 The first macOS 3.14 run went at a load of about 260 on 10 cores, took 3789 s, and six `test_worktrees` tests timed out waiting for `worktrees.py`. `worktrees.py` and its tests are unchanged since main; run alone, all 50 passed in 294 s. No timeout was raised.
 

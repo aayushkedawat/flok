@@ -113,7 +113,9 @@ The review found three blockers and nine smaller points. Each probe of the revie
 
 Evidence of the F4 smoke after these fixes, redacted and short: [`docs/evidence/f4-smoke.md`](evidence/f4-smoke.md).
 
-CI_AND_SMOKE
+**CI** (GitHub Actions, ca1f09f): 419 tests on Python 3.9 (ubuntu-24.04) and 3.x (ubuntu-latest); the only failure on both is `test_the_smoke_evidence_is_committed_and_redacted`, which waits for the evidence file. Contract examples ran.
+
+**Smoke** (`tests/smoke_f4.sh`, all four parts, since the guard's Jira and secret rules and the intake text changed): **in progress** on ca1f09f.
 
 ## F3: task file ownership and parallel coders in worktrees
 

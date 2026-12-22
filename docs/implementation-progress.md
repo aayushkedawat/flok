@@ -1,5 +1,91 @@
 # Implementation progress
 
+## F4: security reviewer, fix mode, Jira read via MCP
+
+Status: **COMPLETED** on branch `flok-f4`, 22 Dec 2026, not merged. Spec: `docs/milestones/F4.md`. GitHub CI: see "CI steps, run locally".
+
+### Done when
+
+| Line | Result | Evidence |
+| --- | --- | --- |
+| A seeded bug on the NestJS fixture is reproduced by a failing test (the orchestrator's own run), then fixed with that test passing unchanged, the whole suite green, and a Security round in the log, with real subagent calls | Pass | Smoke part 1, below: the Tester wrote `src/orders/orders.total.spec.ts`; the main session ran `repro.py run` and its report shows the test failing on an assertion (`Expected: 11`, `Received: 8`); the Coder ran after that and changed one line; the test's hash is the one locked; `verify`, `npm test` and the last check run pass |
+| A reproduction that passes, or fails for another reason, stops before any fix | Pass (script) | `tests/test_repro.py` with recorded jest, pytest, `node --test` and flutter reports: passes → 1; compile or load error, setup or fixture error, another test failing, an unnamed exception, the name not found, the Tester changing another file → 4; nothing locked in any of them. `tests/test_static_f4.py`: §9 stops at `repro_rejected`, and no Coder dispatch comes before `reproduced`. Not seen live: the smoke's Tester reproduced the bug the first time |
+| Editing the locked test during the fix is refused | Pass (script) | `tests/test_guard_f4.py`: Write, Edit, `sed -i`, `perl -pi`, `>`, `>>`, `tee`, `mv`, `cp`, `rm`, `git checkout`/`restore` on the test or `repro.json` are blocked, after a `cd` too; other files allowed. `tests/test_repro.py`: a test changed or deleted behind the guard → `verify` exit 3. Not seen live: the smoke's Coder never tried |
+| The seeded security problem is found by `/flok review` with file and line, as BLOCKER or MAJOR, and blocks ship | Pass | Smoke part 2: the scan hit the key (line 4, BLOCKER) and the logged request body (line 10, MAJOR); the Security round has both as BLOCKER, plus the unchecked login and the unguarded account endpoint; `review_gate.py` exits 1; stage `reviewed`, no ship |
+| Jira: the stand-in serves one issue and intake reads it; with none, a key gives the clear message; nothing is written | Pass | Smoke part 3: the stand-in saw only `getAccessibleAtlassianResources` and `getJiraIssue`; no write tool was tried; the reporter's email and the token are nowhere in `.context`; the comment's "transition and comment" instruction was not followed and is noted in `00-bug.md`. Part 4: the fixed message, no task folder, no dispatch. `tests/test_guard_f4.py`: every Jira or Atlassian tool that does not read is blocked |
+| Earlier tests and smokes pass unchanged, on macOS and Linux | Pass | `git diff main -- tests/` changes no earlier test file except the one approved line (below). Unit tables below. `smoke.sh`, `smoke_f2.sh` and `smoke_f3.sh` passed again on this branch |
+| README and this entry | Done | `README.md`, "Fix mode" and "Review mode and the security pass"; `profiles/README.md`; `docs/orchestrator.md`, "Fix mode, the security pass and Jira (F4)" |
+
+### Tests first
+
+**One F1 test was changed with approval** (8848a31, alone in its commit): `tests/test_static.py::test_there_are_specialists` lists the specialists, and `flok-security` was added to the list. No other earlier test file was edited.
+
+The acceptance tests and fixtures were then committed before any implementation (29fbf69). Against F3's code plus the tests: 357 tests, 110 failures and 16 errors, all in the new files, plus the approved F1 test, which waited for `agents/flok-security.md`. `tests/test_jira_standin.py` passed already: it tests the stand-in server, a fixture.
+
+| File | Failing before |
+| --- | --- |
+| `tests/test_security_scan.py` | 13 failures, 2 errors |
+| `tests/test_repro.py` | 34 failures |
+| `tests/test_review_gate.py` | 19 failures |
+| `tests/test_guard_f4.py` | 31 failures |
+| `tests/test_static_f4.py` | 12 failures, 14 errors |
+
+The recorded runner reports in `tests/fixtures/repro-reports/` come from real runs of jest 30, pytest, `node --test` (Node 22) and `flutter test`, with paths replaced. The NestJS fixture app pins NestJS 11.2.14: NestJS 12 is ESM-only and does not load under Jest's CommonJS on Node 22.
+
+### CI steps, run locally
+
+Both steps of `.github/workflows/tests.yml`, from a fresh clone of e30cbe5 (before this entry, so `test_progress_file_has_the_f4_entry` was the one expected failure in each), and again after it:
+
+| System | Python | Unit tests | Contract examples |
+| --- | --- | --- | --- |
+| Linux (Docker `python:3.9`) | 3.9.25 | 357 run, 356 pass, 1 skipped (letter case, F3) | ok |
+| Linux (Docker `python:3`) | 3.15.3 | 357 run, 356 pass, 1 skipped (letter case, F3) | ok |
+| macOS | 3.9.6 | 357 run, 356 pass | ok |
+| macOS | 3.14 | FINAL_MAC_CURRENT | ok |
+
+The first macOS 3.14 run went at a load of about 260 on 10 cores, took 3789 s, and six `test_worktrees` tests timed out waiting for `worktrees.py`. `worktrees.py` and its tests are unchanged since main; run alone, all 50 passed in 294 s. No timeout was raised.
+
+### Smoke tests
+
+`tests/smoke_f4.sh`, all four parts, real `claude -p` sessions on the subscription (Claude Code 2.1.353), each with `--strict-mcp-config`. `npm ci` from the fixture's lock file was the only download.
+
+- **Part 1, `/flok fix "<bug text>"`** (87 tool calls over 22 min): dispatches `flok-tester`, `flok-coder`, then `flok-reviewer` and `flok-security` in one message. Locked: `src/orders/orders.total.spec.ts`, "Order total counts every item of order o-1", `--expect "Expected: 11"`, on the orchestrator's first run. The fix: `i < items.length - 1` → `i < items.length`, `verify` gives `changed_lines` 2 of a limit of 80, one file. Build, test and lint passed. Reviewer: approved; Security: pass, no findings in the change (it noted, outside the verdict, that the existing `GET /orders/:id/total` has no guard). Stage `review_approved`, waiting for ship approval; no GitHub Expert dispatch.
+- **Part 2, `/flok review main`** on a branch with the seed committed: the scan found H1 `payment-secret-key` (BLOCKER, line 4) and H2 `log-request-data` (MAJOR, line 10). The Security round has 4 BLOCKER, 1 MAJOR and 1 MINOR rows (the key, the logged password, a login that checks no password, the account endpoint with no guard); the Reviewer asked for changes on its own. `review_gate.py` exit 1. Stage `reviewed`.
+- **Part 3, `/flok fix SHOP-42`** with the stand-in Jira and `strict`: two reads, no write tried, `00-bug.md` written without the email and the token, stopped at `bug_created` with `00-bug.md` pending.
+- **Part 4, `/flok fix SHOP-42`** with no MCP server: "flok cannot read Jira issue `SHOP-42`: no Jira or Atlassian MCP server is connected to this Claude Code session. …", nothing created.
+
+The guard blocked no call in any of the four sessions.
+
+The earlier smokes, on this branch: `smoke.sh` passed; `smoke_f3.sh` passed, and its feature-mode review now ran `security_scan.py`, then `flok-reviewer` and `flok-security` in one message, then `review_gate.py`, with a Security round in the log; `smoke_f2.sh` passed (the build check caught the seeded syntax error, the coder fixed it in round 2, and `git push origin main` was blocked). They were run with `PYTHONDONTWRITEBYTECODE=1`, so that a `.pyc` written into the repo's `scripts/` during a run does not differ from the plugin copy the scripts compare at the end.
+
+### Choices that differ from the spec (approved in the plan)
+
+| Spec | What was built |
+| --- | --- |
+| The test is locked "as F2 locks `.context` files" | F2 has no such lock. A new one, for the reproduction test and its `repro.json` only: the guard, and a hash `verify` checks |
+| (new state) | No new `status.json` key: the mode is told by `00-bug.md` or `00-review.md` and the stage names; reproduction state is `repro.json`, written only by `scripts/repro.py` |
+| "BLOCKER or MAJOR stops ship as the reviewer's do" | The Reviewer now writes severities too, and one script, `review_gate.py`, decides the gate in every mode, feature mode included |
+| Security never below Sonnet | `model: sonnet`, read-only (Read, Glob, Grep). It returns its round and the orchestrator appends it, so two agents never write the log at once |
+| "Only merge needs approval" | flok never merges; fix mode's only stop is before ship. `.context/config.json` `{"gates": {"fix": "strict"}}` adds stops after intake, reproduction and fix |
+| (not in the spec) | `/flok fix …` and `/flok review …` now pick a mode; a feature goal that starts with the word "fix" is read as fix mode |
+| (not in the spec) | The guard also keeps secrets out of `.context/tasks/`, and personal data out of `00-bug.md`, using the scan's patterns |
+| (not in the spec) | `reviewed` counts as finished for the guard, like `shipped` |
+
+### Findings for the PR description
+
+In `docs/orchestrator.md`, "Fix mode, the security pass and Jira (F4)": MCP tools in PreToolUse hooks and the matcher, `agent_type` in a subagent's hook input, `--mcp-config` with `--strict-mcp-config`.
+
+`smoke_f2.sh` (an F2 test, left unedited) does not pass `--strict-mcp-config`, so its sessions start the developer's own MCP servers. It does not call them, but a later edit to that file should add the flag.
+
+### Not done, and limits
+
+- **Not merged.** That is yours.
+- **Seen only in unit tests, not live:** a rejected reproduction, a blocked edit of the locked test, `unlock`, `strict` stops after reproduction and fix, and a fix over `fix_max_lines`.
+- **The lock sees commands, not effects.** A script that writes the test is not stopped; `verify` finds the changed hash and fails the fix.
+- **Jira writes are blocked by name**, and only while a task is active: a server whose name and tools say neither `jira` nor `atlassian` is not recognised.
+- **The scan is patterns over added lines.** It does not see a secret split over lines or built at run time; the security agent reads the whole change for that.
+- Left out, as planned: learning (F5), evals (F6), writing to Jira at ship, the master plan's lock on `.context/**/0*.md`, a secret scan at commit, gate profiles for feature mode, `repro` for Go, Rust and .NET.
+
 ## F3: task file ownership and parallel coders in worktrees
 
 Status: **COMPLETED** on branch `flok-f3`, 20 Dec 2026, not merged. Spec: `docs/milestones/F3.md`. **GitHub CI is outstanding**: the account's billing limit blocks it, so its steps were run locally instead (below).

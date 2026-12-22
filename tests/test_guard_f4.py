@@ -18,11 +18,15 @@ TASK = "2026-12-19-demo"
 
 
 class F4Cases(unittest.TestCase):
-    run_guard = base.GuardCases.run_guard
+    def run_guard(self, case):
+        # {{PLUGIN}}: this plugin's folder, so that a case names flok's own scripts/repro.py.
+        return base.GuardCases.run_guard(self, base.substitute(case, {"{{PLUGIN}}": str(ROOT)}))
 
     def make_world(self, setup):
         repo, scratch, outside = base.GuardCases.make_world(self, setup)
         task = repo / ".context" / "tasks" / TASK
+        if setup.get("fix") and task.is_dir():
+            (task / "00-bug.md").write_text("# Bug: totals\n")
         if setup.get("stage") and task.is_dir():
             (task / "status.json").write_text(json.dumps({"stage": setup["stage"]}))
         (repo / "src" / "orders").mkdir(parents=True, exist_ok=True)

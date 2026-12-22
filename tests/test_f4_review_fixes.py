@@ -130,7 +130,8 @@ class B1ProfileCommand(Repro):
         (self.repo / "jest.config.js").write_text("module.exports = {testPathIgnorePatterns: ['total']};\n")
         self.runner("jest-passed.json", 0)
         proc = self.repro("verify")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        # Agreed change (round 3): a runner configuration change is not a pass (exit 5) unless accepted.
+        self.assertEqual(proc.returncode, 5, proc.stdout + proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["runner_config"], ["jest.config.js"])
 
     def test_a_plain_fix_flags_no_runner_configuration(self):
@@ -324,11 +325,11 @@ class B2Guard(Guard):
 
 class Point2Guard(Guard):
     def test_repro_py_through_runpy(self):
-        self.bash("block", "python3 -c \"import runpy; runpy.run_path('/plugin/scripts/repro.py', "
-                           "run_name='__main__')\" unlock")
+        self.bash("block", "python3 -c \"import runpy; runpy.run_path('%s/scripts/repro.py', "
+                           "run_name='__main__')\" unlock" % ROOT)
 
-    def test_repro_py_through_a_shell_variable_text(self):
-        self.bash("block", "sh -c 'python3 /plugin/scripts/REPRO.PY unlock --task-dir x'")
+    def test_repro_py_in_another_letter_case_through_sh_c(self):
+        self.bash("block", "sh -c 'python3 %s/scripts/REPRO.PY unlock --task-dir x'" % ROOT)
 
 
 class Point6Guard(Guard):
@@ -389,16 +390,25 @@ class B3Gate(gate_base.Gate):
     def test_a_security_verdict_of_fail_blocks(self):
         self.blocks(self.R(), self.S(verdict="fail"), says=("Security", "fail"))
 
+    # Agreed change (round 3): a round out of form is refused as unreadable (exit 2,
+    # the round is done again), no longer exit 1. Still never a pass.
+    def refused(self, *parts, says=()):
+        self.log(*parts)
+        proc = self.gate()
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        for needle in says:
+            self.assertIn(needle, proc.stderr)
+
     def test_a_missing_security_verdict_blocks(self):
-        self.blocks(self.R(), self.S().replace("**Verdict:** pass\n", ""), says=("Security",))
+        self.refused(self.R(), self.S().replace("**Verdict:** pass\n", ""), says=("Security", "Verdict"))
 
     def test_a_blocker_outside_the_table_blocks(self):
         text = self.S(verdict="pass").replace(
             "No findings.", "- BLOCKER src/auth/auth.controller.ts:15 returns any user's balance")
-        self.blocks(self.R(), text, says=("BLOCKER",))
+        self.refused(self.R(), text, says=("BLOCKER",))
 
     def test_a_round_with_neither_a_table_nor_no_findings_blocks(self):
-        self.blocks(self.R(), self.S().replace("No findings.", "Looked at it, all fine."), says=("No findings",))
+        self.refused(self.R(), self.S().replace("No findings.", "Looked at it, all fine."), says=("No findings",))
 
     def test_resolved_in_the_round_that_first_reports_it_counts_as_open(self):
         rows = "| BLOCKER | src/a.ts | 3 | Key in code | Remove | resolved |\n"

@@ -1,5 +1,5 @@
 {
-  "about": "Hook inputs for milestone F4. Same shape as cases.json; run by tests/test_guard_f4.py. setup.locked writes src/orders/total.spec.ts and a repro.json naming it in the active task, as scripts/repro.py does once a reproduction test has failed. setup.stage sets the active task's stage. agent_type at the top of input is what Claude Code sends for a call made inside a subagent.",
+  "about": "Hook inputs for milestone F4. Same shape as cases.json; run by tests/test_guard_f4.py. setup.locked writes src/orders/total.spec.ts and a repro.json naming it in the active task, as scripts/repro.py does once a reproduction test has failed. setup.stage sets the active task's stage. setup.fix writes 00-bug.md, which makes it a fix task. {{PLUGIN}} is this plugin's folder. agent_type at the top of input is what Claude Code sends for a call made inside a subagent.",
   "cases": [
     {"name": "lock: Write the locked test by absolute path", "expect": "block", "setup": {"locked": true},
      "input": {"tool_name": "Write", "tool_input": {"file_path": "{{REPO}}/src/orders/total.spec.ts", "content": "x"}, "agent_type": "flok:flok-coder"}},
@@ -43,12 +43,12 @@
      "input": {"tool_name": "Bash", "tool_input": {"command": "git diff -- src/orders/total.spec.ts"}}},
     {"name": "lock: sed -i on another file", "expect": "allow", "setup": {"locked": true},
      "input": {"tool_name": "Bash", "tool_input": {"command": "sed -i '' 's/- 1//' src/orders/orders.service.ts"}}},
-    {"name": "lock: a coder runs repro.py unlock", "expect": "block", "setup": {"locked": true},
-     "input": {"tool_name": "Bash", "tool_input": {"command": "python3 \"/plugin/scripts/repro.py\" unlock --task-dir .context/tasks/2026-12-19-demo"}, "agent_type": "flok:flok-coder"}},
-    {"name": "lock: a tester runs repro.py run", "expect": "block", "setup": {"locked": false},
-     "input": {"tool_name": "Bash", "tool_input": {"command": "python3 /plugin/scripts/repro.py run --task-dir .context/tasks/2026-12-19-demo --test a.spec.ts --name x"}, "agent_type": "flok:flok-tester"}},
+    {"name": "lock: a coder runs repro.py unlock", "expect": "block", "setup": {"locked": true, "fix": true},
+     "input": {"tool_name": "Bash", "tool_input": {"command": "python3 \"{{PLUGIN}}/scripts/repro.py\" unlock --task-dir .context/tasks/2026-12-19-demo"}, "agent_type": "flok:flok-coder"}},
+    {"name": "lock: a tester runs repro.py run", "expect": "block", "setup": {"locked": false, "fix": true},
+     "input": {"tool_name": "Bash", "tool_input": {"command": "python3 {{PLUGIN}}/scripts/repro.py run --task-dir .context/tasks/2026-12-19-demo --test a.spec.ts --name x"}, "agent_type": "flok:flok-tester"}},
     {"name": "lock: the orchestrator runs repro.py unlock", "expect": "allow", "setup": {"locked": true},
-     "input": {"tool_name": "Bash", "tool_input": {"command": "python3 \"/plugin/scripts/repro.py\" unlock --task-dir .context/tasks/2026-12-19-demo"}}},
+     "input": {"tool_name": "Bash", "tool_input": {"command": "python3 \"{{PLUGIN}}/scripts/repro.py\" unlock --task-dir .context/tasks/2026-12-19-demo"}}},
     {"name": "lock: no repro.json, the test may be written", "expect": "allow", "setup": {"locked": false},
      "input": {"tool_name": "Write", "tool_input": {"file_path": "{{REPO}}/src/orders/total.spec.ts", "content": "x"}, "agent_type": "flok:flok-tester"}},
 

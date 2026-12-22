@@ -87,7 +87,7 @@
      "input": {"tool_name": "Edit", "tool_input": {"file_path": "{{REPO}}/.context/tasks/2026-12-19-demo/00-bug.md", "old_string": "x", "new_string": "key AKIAABCDEFGHIJKLMNOP"}}},
     {"name": "secrets: an AWS key in another task file", "expect": "block",
      "input": {"tool_name": "Write", "tool_input": {"file_path": "{{REPO}}/.context/tasks/2026-12-19-demo/04-review-log.md", "content": "key AKIAABCDEFGHIJKLMNOP"}}},
-    {"name": "secrets: an email in the review log is not checked", "expect": "allow",
+    {"name": "secrets: an email in the review log is blocked too", "expect": "block",
      "input": {"tool_name": "Write", "tool_input": {"file_path": "{{REPO}}/.context/tasks/2026-12-19-demo/04-review-log.md", "content": "Logs user@example.com at line 4"}}},
     {"name": "secrets: project code is left to the review scan", "expect": "allow",
      "input": {"tool_name": "Write", "tool_input": {"file_path": "{{REPO}}/src/config.ts", "content": "const k = 'AKIAABCDEFGHIJKLMNOP';"}}},

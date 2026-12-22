@@ -87,10 +87,18 @@ class Project(unittest.TestCase):
         (self.repo / ".flok" / "profile.json").write_text(json.dumps(self.profile, indent=2))
 
     def runner(self, report, code, fmt=None, extra=""):
-        """Make the profile's repro command the stand-in, playing back `report`."""
+        """Make the profile's repro command the stand-in, playing back `report`.
+
+        The command itself stays the same from call to call: which report it
+        plays and its exit code are read from files in the temp folder, outside
+        the project, so that a test can change them after the lock without
+        changing the locked command (which verify refuses)."""
         source = report if report == "-" or Path(report).is_absolute() else str(REPORTS / report)
-        self.profile["repro"]["run"] = "%s %s %s {report} %d%s" % (
-            shlex.quote(sys.executable), shlex.quote(str(STANDIN)), shlex.quote(source), code, extra)
+        (self.tmp / "play-report").write_text(source, encoding="utf-8")
+        (self.tmp / "play-code").write_text(str(code), encoding="utf-8")
+        self.profile["repro"]["run"] = "%s %s \"$(cat %s)\" {report} \"$(cat %s)\"%s" % (
+            shlex.quote(sys.executable), shlex.quote(str(STANDIN)), shlex.quote(str(self.tmp / "play-report")),
+            shlex.quote(str(self.tmp / "play-code")), extra)
         if fmt:
             self.profile["repro"]["format"] = fmt
         self.save_profile()
@@ -152,7 +160,7 @@ class Project(unittest.TestCase):
 class Jest(Project):
     def test_a_test_failing_on_an_assertion_is_a_reproduction_and_is_locked(self):
         self.begin_and_write()
-        proc = self.run_repro()
+        proc = self.run_repro(expect="Expected: 11")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         result = json.loads(proc.stdout)
         self.assertEqual(result["result"], "reproduced")
@@ -247,7 +255,7 @@ class OtherRunners(Project):
         report = self.subset("pytest.xml", {"test_counts_every_item", "test_empty"}, "junit")
         self.runner(report, 1, fmt="junit-xml")
         self.begin_and_write("tests/test_total.py")
-        proc = self.run_repro(name="test_counts_every_item", path="tests/test_total.py")
+        proc = self.run_repro(name="test_counts_every_item", path="tests/test_total.py", expect="assert 8 == 11")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     def test_pytest_another_test_erroring_is_another_reason(self):
@@ -270,7 +278,7 @@ class OtherRunners(Project):
         report = self.subset("node.xml", {"counts every item", "empty is zero"}, "junit")
         self.runner(report, 1, fmt="junit-xml")
         self.begin_and_write("total.test.js")
-        self.assertEqual(self.run_repro(name="counts every item", path="total.test.js").returncode, 0)
+        self.assertEqual(self.run_repro(name="counts every item", path="total.test.js", expect="8 !== 11").returncode, 0)
 
     def test_node_file_that_does_not_load_is_another_reason(self):
         self.runner("node-syntax-error.xml", 1, fmt="junit-xml")
@@ -281,7 +289,8 @@ class OtherRunners(Project):
         report = self.subset("flutter.json", {"total counts every item", "total empty is zero"}, "dart")
         self.runner(report, 1, fmt="dart-json")
         self.begin_and_write("test/total_test.dart")
-        self.assertEqual(self.run_repro(name="total counts every item", path="test/total_test.dart").returncode, 0)
+        self.assertEqual(self.run_repro(name="total counts every item", path="test/total_test.dart",
+                                        expect="Expected: <11>").returncode, 0)
 
     def test_flutter_file_that_does_not_compile_is_another_reason(self):
         self.runner("flutter-compile-error.json", 1, fmt="dart-json")
@@ -310,8 +319,8 @@ class Process(Project):
 
     def test_run_once_locked_is_refused(self):
         self.begin_and_write()
-        self.assertEqual(self.run_repro().returncode, 0)
-        self.assertEqual(self.run_repro().returncode, 2)
+        self.assertEqual(self.run_repro(expect="Expected: 11").returncode, 0)
+        self.assertEqual(self.run_repro(expect="Expected: 11").returncode, 2)
 
     def test_a_stack_with_no_repro_command_cannot_run(self):
         self.profile["stack"] = "generic"
@@ -332,25 +341,25 @@ class Process(Project):
 
     def test_status_reports_the_lock(self):
         self.begin_and_write()
-        self.run_repro()
+        self.run_repro(expect="Expected: 11")
         status = json.loads(self.repro("status").stdout)
         self.assertTrue(status["begun"])
         self.assertEqual(status["locked"]["test"], JEST_TEST)
 
     def test_unlock_removes_the_lock(self):
         self.begin_and_write()
-        self.run_repro()
+        self.run_repro(expect="Expected: 11")
         proc = self.repro("unlock")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertFalse((self.task_dir / "repro.json").exists())
-        self.assertEqual(self.run_repro().returncode, 0)
+        self.assertEqual(self.run_repro(expect="Expected: 11").returncode, 0)
 
 
 class Verify(Project):
     def setUp(self):
         Project.setUp(self)
         self.begin_and_write()
-        self.assertEqual(self.run_repro().returncode, 0)
+        self.assertEqual(self.run_repro(expect="Expected: 11").returncode, 0)
 
     def fix(self):
         (self.repo / SERVICE).write_text(SERVICE_TEXT.replace("items.length - 1", "items.length"),
@@ -405,7 +414,7 @@ class WithoutGit(Project):
 
     def test_reproduction_works_and_the_size_is_unknown(self):
         self.begin_and_write()
-        self.assertEqual(self.run_repro().returncode, 0)
+        self.assertEqual(self.run_repro(expect="Expected: 11").returncode, 0)
         (self.repo / SERVICE).write_text(SERVICE_TEXT.replace("items.length - 1", "items.length"))
         self.runner("jest-passed.json", 0)
         proc = self.repro("verify")

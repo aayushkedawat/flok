@@ -110,8 +110,13 @@ class Verdicts(Gate):
         self.passes(reviewer("approved", rows), security(rows))
 
     def test_a_resolved_blocker_does_not_block(self):
-        rows = "| BLOCKER | src/a.ts | 3 | Key in code | Remove | resolved |\n"
-        self.passes(reviewer(), security(rows))
+        # Resolved counts only for a finding an earlier round had open, and the
+        # round that resolves it passes.
+        found = "| BLOCKER | src/a.ts | 3 | Key in code | Remove | open |\n"
+        fixed = "| BLOCKER | src/a.ts | 3 | Key in code | Remove | resolved |\n"
+        self.scans([], [])
+        self.passes(reviewer("changes_requested"), security(found),
+                    reviewer(round_no=2), security(fixed, round_no=2, scan=2, verdict="pass"))
 
     def test_only_the_latest_round_counts(self):
         old = "| BLOCKER | src/a.ts | 3 | Key in code | Remove | open |\n"
@@ -140,9 +145,11 @@ class Evidence(Gate):
         self.blocks(reviewer(), security(), says=("H1", "src/k.ts:7"))
 
     def test_a_hit_answered_by_a_finding_at_its_line(self):
-        self.scans([hit(1, "src/k.ts", 7, severity="MAJOR")])
-        rows = "| MAJOR | src/k.ts | 7 | Key in code | Remove | resolved |\n"
-        self.passes(reviewer(), security(rows))
+        self.scans([hit(1, "src/k.ts", 7, severity="MAJOR")], [hit(1, "src/k.ts", 7, severity="MAJOR")])
+        found = "| MAJOR | src/k.ts | 7 | Key in code | Remove | open |\n"
+        fixed = "| MAJOR | src/k.ts | 7 | Key in code | Remove | resolved |\n"
+        self.passes(reviewer("changes_requested"), security(found),
+                    reviewer(round_no=2), security(fixed, round_no=2, scan=2, verdict="pass"))
 
     def test_a_hit_answered_by_a_lower_severity_finding_blocks(self):
         self.scans([hit(1, "src/k.ts", 7, severity="BLOCKER")])

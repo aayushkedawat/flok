@@ -115,7 +115,7 @@ Evidence of the F4 smoke after these fixes, redacted and short: [`docs/evidence/
 
 **CI** (GitHub Actions, ca1f09f): 419 tests on Python 3.9 (ubuntu-24.04) and 3.x (ubuntu-latest); the only failure on both is `test_the_smoke_evidence_is_committed_and_redacted`, which waits for the evidence file. Contract examples ran.
 
-**Smoke** (`tests/smoke_f4.sh`, all four parts, since the guard's Jira and secret rules and the intake text changed): **in progress** on ca1f09f.
+**Smoke** (`tests/smoke_f4.sh`, all four parts, since the guard's Jira and secret rules and the intake text changed): passed on ca1f09f, all four parts. Part 1: the orchestrator's run reproduced the bug twice (`Expected: 11`, `Received: 8`) and locked it with an anchor; the Coder changed one line; `verify --anchor` passed twice, unchanged, `runner_config` empty; checks passed; stage `review_approved`. Part 2: the scan hit the key (BLOCKER) and the logged body (MAJOR), the Security round had four BLOCKERs, `review_gate.py` exit 1, stage `reviewed`. Part 3: only `getAccessibleAtlassianResources` and `getJiraIssue` reached the stand-in. Part 4: the fixed message, nothing created. Seen in part 1: the orchestrator once started `verify` and `run_checks.py` in one command against §9's order, then ran them in order. The guard blocked no call.
 
 ## F3: task file ownership and parallel coders in worktrees
 

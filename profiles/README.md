@@ -51,3 +51,20 @@ Next to the cheat sheets, a stack can have a `<stack>.json`. It holds what the `
 `scripts/detect_profile.py <project>` prints the profile that matches. `/flok-init` shows it to the developer and writes the confirmed version to `.flok/profile.json` in the project, which is the only copy the checks read. The defaults here are starting points: a Flutter project that cannot run `flutter build bundle`, or a Python project without `ruff`, is fixed by editing `.flok/profile.json`.
 
 To add a stack, add `<stack>.json` with the same keys. `tests/test_profiles.py` checks the shape.
+
+## Fix mode and the security pass (`repro`, `fix_max_lines`, `security`)
+
+Since F4 a command profile has three more top-level keys. `detect_profile.py` passes them through to `.flok/profile.json`. A profile written before F4 has none of them: the scripts then use the plugin's profile for the same stack.
+
+- `repro`: how `/flok fix` runs one test file to see whether it reproduces the bug. `run` is the stack's test command narrowed to one file, with `{file}` (the test, from the project folder) and `{report}` (where the runner writes a machine-readable report); `format` is how that report is read (`jest-json`, `junit-xml` for pytest and `node --test`, `dart-json` for `flutter test`); `timeout` in seconds, at most 540. `scripts/repro.py` runs it. A stack whose test runner writes none of these formats has no `repro`, and `/flok fix` stops there for the developer.
+- `fix_max_lines`: the number of changed lines (added plus deleted, the locked test left out) above which a fix is flagged to the developer. Default 80.
+- `security`: the stack's own patterns for `scripts/security_scan.py`, each `{"id", "severity", "files", "pattern", "message"}`. `files` are name patterns (`*.ts`), `pattern` a Python regular expression matched against each line the change adds, `severity` one of BLOCKER, MAJOR, MINOR, NIT. Patterns that hold for every stack (keys, tokens, card numbers) are in `scripts/security_patterns.json`, which the guard also reads.
+
+| Stack | `repro.format` | Security patterns |
+|---|---|---|
+| nestjs | `jest-json` | logging a request body or a credential, SQL from a template string, `eval` |
+| node | `junit-xml` (`node --test`) | the same, and a shell command from a template string |
+| python | `junit-xml` (pytest) | `pickle`/`yaml.load`, `shell=True`, logging a credential, SQL by string formatting |
+| flutter | `dart-json` | a token or account data in plain `SharedPreferences`, printing a credential, personal or bureau data sent to analytics or crash reports, plain `http://` |
+
+The node profile's `repro` assumes `node --test`. A project on jest or vitest changes `repro` in `.flok/profile.json` (jest: the nestjs one).

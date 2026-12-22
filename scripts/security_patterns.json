@@ -1,0 +1,21 @@
+{
+  "about": "Patterns shared by scripts/security_scan.py (over the lines a change adds) and hooks/guard.py (over what is written into .context/tasks/). 'secrets' are looked for in every task file and in the diff. 'personal' are looked for in the bug intake (00-bug.md), and in the diff only where in_scan is true. check 'luhn' means the digits must pass the card check digit test.",
+  "secrets": [
+    {"id": "private-key", "severity": "BLOCKER", "pattern": "-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----", "message": "A private key."},
+    {"id": "aws-access-key", "severity": "BLOCKER", "pattern": "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b", "message": "An AWS access key id."},
+    {"id": "github-token", "severity": "BLOCKER", "pattern": "\\bgh[pousr]_[A-Za-z0-9]{36,}\\b", "message": "A GitHub token."},
+    {"id": "slack-token", "severity": "BLOCKER", "pattern": "\\bxox[abprs]-[A-Za-z0-9-]{10,}", "message": "A Slack token."},
+    {"id": "google-api-key", "severity": "BLOCKER", "pattern": "\\bAIza[0-9A-Za-z_-]{35}\\b", "message": "A Google API key."},
+    {"id": "payment-secret-key", "severity": "BLOCKER", "pattern": "\\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}", "message": "A payment provider's secret key."},
+    {"id": "jwt", "severity": "BLOCKER", "pattern": "\\beyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "message": "A signed token (JWT)."},
+    {"id": "bearer-token", "severity": "BLOCKER", "pattern": "(?i)\\bbearer\\s+[A-Za-z0-9._~+/=-]{20,}", "message": "A bearer token."},
+    {"id": "assigned-secret", "severity": "BLOCKER", "pattern": "(?i)\\b[\\w.-]*(?:api[_-]?key|secret|token|passw(?:or)?d|pwd|private[_-]?key|access[_-]?key)[\\w.-]*[\"']?\\s*[:=]\\s*[\"'][^\"'\\s]{8,}[\"']", "message": "A password, token or key written into the code."}
+  ],
+  "personal": [
+    {"id": "card-number", "severity": "MAJOR", "in_scan": true, "check": "luhn", "pattern": "(?<![\\d-])(?:\\d[ -]?){12,18}\\d(?![\\d-])", "message": "A payment card number."},
+    {"id": "pan-number", "severity": "MAJOR", "in_scan": true, "pattern": "\\b[A-Z]{3}[PCHFATBLJG][A-Z][0-9]{4}[A-Z]\\b", "message": "An Indian PAN (tax account) number."},
+    {"id": "email", "severity": "MAJOR", "in_scan": false, "pattern": "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}\\b", "message": "An email address."},
+    {"id": "phone", "severity": "MAJOR", "in_scan": false, "pattern": "(?<![\\w.])\\+\\d{1,3}[\\s-]?\\(?\\d{1,4}\\)?(?:[\\s-]?\\d{2,5}){2,4}\\b", "message": "A phone number."},
+    {"id": "aadhaar", "severity": "MAJOR", "in_scan": false, "pattern": "\\b[2-9]\\d{3}\\s\\d{4}\\s\\d{4}\\b", "message": "An Aadhaar number."}
+  ]
+}

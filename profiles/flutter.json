@@ -8,5 +8,13 @@
     "test": { "run": "flutter test", "timeout": 1800 },
     "lint": { "run": "flutter analyze", "timeout": 600 },
     "format": { "run": "dart format .", "timeout": 300 }
-  }
+  },
+  "repro": {"run": "flutter test --file-reporter json:{report} {file}", "format": "dart-json", "timeout": 540},
+  "fix_max_lines": 80,
+  "security": [
+    {"id": "plain-prefs-secret", "severity": "MAJOR", "files": ["*.dart"], "pattern": "\\b(setString|setValue|write)\\s*\\(\\s*(key:\\s*)?['\\\"][^'\\\"]*(token|secret|password|passcode|pin|session|auth|account|card)[^'\\\"]*['\\\"]", "message": "Stores a token or account data in plain SharedPreferences or a plain file. Use flutter_secure_storage."},
+    {"id": "log-credential", "severity": "MAJOR", "files": ["*.dart"], "pattern": "\\b(print|debugPrint|log|developer\\.log)\\s*\\(.*\\b(token|password|secret|authorization|pan|accountNumber|bureau)\\b", "message": "Prints a credential or account data to the log."},
+    {"id": "analytics-pii", "severity": "MAJOR", "files": ["*.dart"], "pattern": "\\b(logEvent|setUserProperty|setCustomKey|recordError|setUserIdentifier)\\s*\\(.*\\b(email|phone|pan|aadhaar|accountNumber|bureau|creditScore|dob)\\b", "message": "Sends personal, account or bureau data to analytics or crash reports."},
+    {"id": "insecure-http", "severity": "MINOR", "files": ["*.dart"], "pattern": "['\\\"]http://(?!localhost|127\\.0\\.0\\.1|10\\.0\\.2\\.2)", "message": "Calls a plain http:// address."}
+  ]
 }

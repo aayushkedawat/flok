@@ -8,7 +8,12 @@ Reads every profiles/*.json next to this script's folder, keeps the ones whose
 `detect` rule matches PROJECT_DIR, and prints the one with the highest
 `priority` as JSON:
 
-  {"stack": "...", "commands": {...}, "also_matched": [...]}
+  {"stack": "...", "commands": {...}, "also_matched": [...],
+   "repro": {...}, "fix_max_lines": N, "security": [...]}
+
+The last three (milestone F4) are passed through when the profile has them:
+how to run one test file for a reproduction, the size of a fix above which the
+developer is told, and the stack's security patterns.
 
 That output is what /flok-init writes to .flok/profile.json once the developer
 has confirmed the commands. If nothing matches, the stack is "generic" and
@@ -26,6 +31,7 @@ from pathlib import Path
 PROFILES = Path(__file__).resolve().parent.parent / "profiles"
 COMMANDS = ["install", "build", "test", "lint", "format"]
 GENERIC_TIMEOUTS = {"install": 600, "build": 600, "test": 900, "lint": 300, "format": 300}
+EXTRA_KEYS = ["repro", "fix_max_lines", "security"]
 
 
 def package_json_lists(project, package):
@@ -78,11 +84,17 @@ def detect(project):
             "also_matched": [],
         }
     best = found[0]
-    return {
+    result = {
         "stack": best["stack"],
         "commands": best["commands"],
         "also_matched": [p["stack"] for p in found[1:]],
     }
+    # F4: how to run one test file for a reproduction, the size a fix may
+    # reach before the developer is told, and the stack's security patterns.
+    for key in EXTRA_KEYS:
+        if key in best:
+            result[key] = best[key]
+    return result
 
 
 def main(argv):

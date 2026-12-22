@@ -49,3 +49,17 @@ Checked 20 Dec 2026 with Claude Code 2.1.353, in the docs and by experiment.
 **Why inside the repo?** The guard blocks writes outside it. The folder hides itself with a `.gitignore` that holds `*`, so neither the project's `.gitignore` nor `.git/info/exclude` is touched.
 
 **Where a wave's state lives.** In `.flok/worktrees/<task>/wave.json`, written only by `scripts/worktrees.py`. `status.json` has no new key: two writers would overwrite each other, and task folders made by F2 keep working.
+
+## Fix mode, the security pass and Jira (F4)
+
+What was checked in the Claude Code docs and against Claude Code 2.1.353 for F4:
+
+- **MCP tools reach PreToolUse hooks** with `tool_name` `mcp__<server>__<tool>`. The matcher is a regular expression over the tool name, so `Bash|Write|Edit|mcp__.*` covers every MCP tool. The guard then decides by name: tools of a server or with a name holding `jira` or `atlassian` pass only if they read.
+- **`agent_type` is in the hook input of a subagent's calls** and is missing in the main session's. That is how the guard lets only the orchestrator run `repro.py` (its run is the one that counts as the reproduction) and refuses it to the Tester and the Coder.
+- **`--mcp-config` with `--strict-mcp-config`** gives a `claude -p` run exactly the servers named, none of the user's. The F4 smoke uses that to connect a stand-in Jira server and, in its last part, none at all.
+
+**Why the reproduction is the orchestrator's own run.** A Tester that says "it fails" may have seen a compile error, or a failure of a fixture, or another test. `scripts/repro.py` runs the one file with the runner's machine-readable report and reads which test failed and why; anything other than an assertion failure of the named test (or an error the Tester named) is not a reproduction, and flok stops for the developer.
+
+**Where its state lives.** `repro.json` in the task folder, written only by `scripts/repro.py`, as `wave.json` is by `worktrees.py`. No new key in `status.json`; the mode is told by the intake file (`00-bug.md` or `00-review.md`) and the stage names.
+
+**Why the security agent does not write the log.** It runs at the same time as the Reviewer, which appends to `04-review-log.md`. Two writers of one file at once lose a round. The security agent has only Read, Glob and Grep and returns its round; the orchestrator appends it once both have finished. `review_gate.py` then reads both rounds and the scan, so the gate does not rest on either agent's verdict.

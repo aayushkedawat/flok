@@ -41,11 +41,11 @@ Report back, each on its own line, exactly:
 ```
 TEST: <path of the test file, from the project folder>
 NAME: <the test name as the runner reports it: for jest "<describe> <it>", for pytest the function name, for node --test and flutter the full test name>
-EXPECT: <text that the failure message must contain, e.g. "Expected: 11", or "-" for none>
+EXPECT: <text that the failure message must contain, holding the bug's expected or actual value, e.g. "Expected: 11" (required)>
 WHY: <one sentence: which line of the code is wrong and how the test shows it>
 ```
 
-The orchestrator passes `--expect` only if you give one. Then append nothing to `04-review-log.md` in this round.
+`EXPECT` is required (the orchestrator passes it as `--expect`): it runs your test twice and it counts only if both failures contain that text. Do not write `.flok/profile.json`, `status.json` or anything in the task folder: in a fix task the guard refuses it. Append nothing to `04-review-log.md` in this round.
 
 ## What not to do
 

@@ -13,19 +13,24 @@ looks in each added line for:
   - secrets: keys, tokens, private keys, passwords written into code
     (scripts/security_patterns.json, "secrets");
   - card and PAN numbers (the same file, "personal", where in_scan is true);
-  - the stack's own patterns, from the `security` list of .flok/profile.json
-    (or, for a profile written before F4 or none at all, of the plugin's
-    profile for the same stack): logging a request body, a token in SharedPreferences,
-    pickle.loads, a shell command built from input, ...;
+  - the stack's own patterns: always those of the plugin's profile for the
+    stack the project's profile names and for the stack detected from the
+    project's files, plus any extra ones in the `security` list of
+    .flok/profile.json (which cannot take the plugin's away): logging a
+    request body, a token in SharedPreferences, pickle.loads, a shell command
+    built from input, ...;
   - dependencies added without a pinned version (package.json, pubspec.yaml,
     requirements*.txt).
 
 Prints JSON and writes the same to <task>/review/round-<n>-scan.json, n
 counting up from 1:
 
-  {"round": n, "base": "<commit>", "hits": [{"id": "H1", "rule": "...",
+  {"round": n, "base": "<commit>", "tree": "<the tree scanned>", "hits": [{"id": "H1", "rule": "...",
    "severity": "BLOCKER", "file": "src/a.ts", "line": 4, "message": "...",
    "match": "sk_l…0000"}]}
+
+`tree` is the tree id of what was scanned; review_gate.py checks that the
+project still has it, so that nothing changes during a review.
 
 `match` never holds a secret whole: the middle is cut out. The security agent
 gets this file, and must answer every hit in the log: as a finding at the same
@@ -78,30 +83,39 @@ def load_shared():
     return [dict(rule, regex=re.compile(rule["pattern"])) for rule in rules]
 
 
+def detected_stack(project):
+    try:
+        out = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "detect_profile.py"),
+                              str(project)], capture_output=True, text=True, timeout=30).stdout
+        return json.loads(out)["stack"]
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return None
+
+
 def load_stack(project):
-    """The `security` rules of the project's profile, or of the plugin's
-    profile for its stack if the project's has none."""
+    """The plugin's rules for the stack the project's profile names and for the
+    stack detected from its files, then the project's own `security` rules as
+    extras. The project's profile is the branch's own file, so it can add
+    rules but never take the plugin's away."""
     try:
         profile = json.loads((project / ".flok" / "profile.json").read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        # No profile yet (a /flok review of a project flok has not set up):
-        # the stack is detected the way /flok-init would.
-        try:
-            out = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "detect_profile.py"),
-                                  str(project)], capture_output=True, text=True, timeout=30).stdout
-            profile = {"stack": json.loads(out)["stack"]}
-        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-            profile = {}
     except (OSError, ValueError):
         profile = {}
-    rules = profile.get("security") if isinstance(profile, dict) else None
-    if rules is None and isinstance(profile, dict) and re.match(r"^[a-z0-9_-]+$", str(profile.get("stack", ""))):
-        try:
-            rules = json.loads((PLUGIN / "profiles" / (profile["stack"] + ".json")).read_text(encoding="utf-8")).get("security")
-        except (OSError, ValueError):
-            rules = None
+    if not isinstance(profile, dict):
+        profile = {}
+    rules, stacks = [], []
+    for stack in (profile.get("stack"), detected_stack(project)):
+        if isinstance(stack, str) and re.match(r"^[a-z0-9_-]+$", stack) and stack not in stacks:
+            stacks.append(stack)
+            try:
+                plugin = json.loads((PLUGIN / "profiles" / (stack + ".json")).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            rules += plugin.get("security") or []
+    extra = profile.get("security")
+    rules += extra if isinstance(extra, list) else []
     out = []
-    for rule in rules or []:
+    for rule in rules:
         try:
             out.append(dict(rule, regex=re.compile(rule["pattern"])))
         except (KeyError, TypeError, re.error) as error:
@@ -213,6 +227,18 @@ def project_files(project, path):
         return []
 
 
+def tree_of(project):
+    """(top, prefix, tree) of the project's working tree as it is now, .context/
+    and .flok/ left out."""
+    try:
+        top = Path(worktrees.line(project, "rev-parse", "--show-toplevel"))
+    except worktrees.GitError:
+        raise Stop("%s is not in a git repository, so there is no change to scan." % project)
+    prefix = worktrees.line(project, "rev-parse", "--show-prefix")
+    tree = worktrees.snapshot(top, [prefix + ".context", prefix + ".flok"], others=worktrees.others_below(top))
+    return top, prefix, tree
+
+
 def scan(project, base_rev):
     try:
         top = Path(worktrees.line(project, "rev-parse", "--show-toplevel"))
@@ -229,16 +255,17 @@ def scan(project, base_rev):
         base = EMPTY_TREE  # no commit yet: everything is new
     else:
         raise Stop("%s names no commit: this repository has none yet." % base_rev)
-    leave_out = [prefix + ".context", prefix + ".flok"]
-    tree = worktrees.snapshot(top, leave_out, others=worktrees.others_below(top))
+    _, _, tree = tree_of(project)
     shared, stack = load_shared(), load_stack(project)
-    hits = []
+    hits, seen = [], set()
     for path, lines in sorted(added_lines(top, base, tree, prefix).items()):
         new_lines = None
         for number, text in lines:
             for rule in shared + stack:
                 found = matches(rule, path, text)
-                if found is not None:
+                # The same rule can come from two stacks' profiles: one hit per rule and line.
+                if found is not None and (rule["id"], path, number) not in seen:
+                    seen.add((rule["id"], path, number))
                     hits.append({"rule": rule["id"], "severity": rule["severity"], "file": path, "line": number,
                                  "message": rule["message"], "match": masked(found)})
             if os.path.basename(path) in ("package.json", "pubspec.yaml") or path.endswith(".txt"):
@@ -250,7 +277,7 @@ def scan(project, base_rev):
                                  "message": said, "match": masked(text)})
     for i, hit in enumerate(hits, start=1):
         hit["id"] = "H%d" % i
-    return base, [{k: h[k] for k in ("id", "rule", "severity", "file", "line", "message", "match")} for h in hits]
+    return base, tree, [{k: h[k] for k in ("id", "rule", "severity", "file", "line", "message", "match")} for h in hits]
 
 
 def main(argv):
@@ -266,12 +293,12 @@ def main(argv):
     try:
         if not task_dir.is_dir():
             raise Stop("no task folder at %s" % task_dir)
-        base, hits = scan(project, args.base)
+        base, tree, hits = scan(project, args.base)
         review = task_dir / "review"
         review.mkdir(exist_ok=True)
         n = 1 + max([int(m.group(1)) for m in (re.match(r"^round-(\d+)-scan\.json$", p.name)
                                                 for p in review.iterdir()) if m] or [0])
-        result = {"round": n, "base": base, "hits": hits}
+        result = {"round": n, "base": base, "tree": tree, "hits": hits}
         text = json.dumps(result, indent=2) + "\n"
         (review / ("round-%d-scan.json" % n)).write_text(text, encoding="utf-8")
     except (Stop, worktrees.GitError) as error:

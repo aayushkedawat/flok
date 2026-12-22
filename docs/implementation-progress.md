@@ -70,6 +70,7 @@ The earlier smokes, on this branch: `smoke.sh` passed; `smoke_f3.sh` passed, and
 | (not in the spec) | `/flok fix …` and `/flok review …` now pick a mode; a feature goal that starts with the word "fix" is read as fix mode |
 | (not in the spec) | The guard also keeps secrets out of `.context/tasks/`, and personal data out of `00-bug.md`, using the scan's patterns |
 | (not in the spec) | `reviewed` counts as finished for the guard, like `shipped` |
+| The seeded bug and security problem on `tests/fixtures/tiny-nestjs`, each on its own branch or patch | `tiny-nestjs` has no app that runs, so the seeds sit on a small NestJS app, `tests/fixtures/smoke-f4/app`, that the smoke lays over a copy of `tiny-nestjs`, with `seed-bug/` and `seed-security/` laid over that. `tiny-nestjs` itself is untouched (`test_static_f4` checks it). Recorded after the review of PR #5 |
 
 ### Findings for the PR description
 
@@ -81,10 +82,38 @@ In `docs/orchestrator.md`, "Fix mode, the security pass and Jira (F4)": MCP tool
 
 - **Not merged.** That is yours.
 - **Seen only in unit tests, not live:** a rejected reproduction, a blocked edit of the locked test, `unlock`, `strict` stops after reproduction and fix, and a fix over `fix_max_lines`.
-- **The lock sees commands, not effects.** A script that writes the test is not stopped; `verify` finds the changed hash and fails the fix.
-- **Jira writes are blocked by name**, and only while a task is active: a server whose name and tools say neither `jira` nor `atlassian` is not recognised.
+- **The lock sees commands, not effects.** A script written to a file and run is not stopped. `verify` checks the test against its snapshot commit and the anchor, which catches it, unless the script also rebuilt the snapshot and rewrote the anchor in `status.json` before a resume, or changed only files git ignores. The full list is in `docs/orchestrator.md`, "What a determined agent with a shell can still do".
+- **Jira writes are blocked by name**, and only while a task is active: reads are an exact list for Atlassian's server and mcp-atlassian; a server whose name and tools say none of `jira`, `atlassian`, `confluence` is not recognised.
+- **Secrets and personal data in task files:** the guard checks Write, Edit, redirects and `tee`, for secrets and emails in every task file and other personal data in `00-bug.md` only. A script run from a file, a secret split or encoded, a phone or card number outside `00-bug.md`, and commits (apart from card and PAN numbers in the scan) are not checked. Emails are refused in every task file, so a PRD that needs an example address writes it without the `@`.
 - **The scan is patterns over added lines.** It does not see a secret split over lines or built at run time; the security agent reads the whole change for that.
 - Left out, as planned: learning (F5), evals (F6), writing to Jira at ship, the master plan's lock on `.context/**/0*.md`, a secret scan at commit, gate profiles for feature mode, `repro` for Go, Rust and .NET.
+
+### Review fixes (review of PR #5)
+
+The review found three blockers and nine smaller points. Each probe of the review is now a test in `tests/test_f4_review_fixes.py`.
+
+**Existing tests changed, with approval** (10468cf, alone in its commit): `tests/test_repro.py` gives `--expect` wherever it expects a reproduction, and its `runner()` keeps the repro command the same after the lock (the stand-in reads which report to play from files outside the project). `tests/test_review_gate.py`: the two tests that resolved a finding in the round that first reported it now have an earlier round with it open. `cases-f4.json`: an email in the review log is blocked, not allowed. No other earlier test changed.
+
+**Tests first** (a8fc1bf): against the code before the fixes, the new file and the edited ones gave 121 tests, 57 failures and 4 errors: all 60 tests of `tests/test_f4_review_fixes.py`, and the email case of `cases-f4.json`. The edited `test_repro.py` and `test_review_gate.py` passed on the old code too.
+
+| Point | What changed | Tests |
+| --- | --- | --- |
+| B1 the repro command | `begin` notes the command (in `begin.json` and its snapshot commit); `run` refuses a changed one (4) and runs the noted one; `verify` runs the locked one and refuses a profile whose command changed (3); `verify` lists changed test-runner configuration in `runner_config`, and §9 stops for the developer on it | `B1ProfileCommand` |
+| B2 the anchor | The test's content and the record are in the `base` snapshot commit under `refs/flok/repro/`; `verify` checks the test against that blob and `repro.json` against that record; `run` prints an `anchor` that §9 writes into `status.json`'s `reproduced` note and passes to `verify --anchor`. The guard folds letter case, and in a fix task refuses a specialist's write to `status.json`, `repro.json`, `repro/`, `.flok/`, `active-task.txt`, `config.json`, `refs/flok/`, by file tool, shell writer or inline interpreter code. `docs/orchestrator.md` lists what a shell can still do | `B2Anchors`, `B2AnchorsWithoutGit`, `B2Guard` |
+| B3 the gate | Verdicts are whitelisted (`approved`, `pass`); a Security `fail` blocks; a round needs its table or "No findings."; a BLOCKER or MAJOR listed outside the table blocks; `resolved` closes a finding only if an earlier round had it open | `B3Gate` |
+| 1 scan rules | The plugin's rules for the profile's stack and the detected stack always apply; a project's list only adds; one hit per rule and line | `Point1Scan` |
+| 2 `repro.py` by a specialist | Refused wherever `repro.py` appears in a word or heredoc, any letter case | `Point2Guard` |
+| 3 flaky | `run` and `verify` each run the test twice; a disagreement is `flaky` and is not locked or accepted | `Point3Twice` |
+| 4 `--expect` | Required for a reproduction (an assertion failure without it is exit 4), at least 3 characters (else 2); §9 checks it names the bug's expected or actual value | `Point4Expect` |
+| 5 review changes nothing | The scan records the tree it scanned; the gate blocks if the project's files differ from it | `Point5Unchanged` |
+| 6 secrets from the shell | Redirects and `tee` into task files are checked like Write; emails are refused in every task file; the rest is stated as a limit | `Point6Guard` |
+| 7 Jira | An exact list of read tools, for Atlassian's server and mcp-atlassian; anything else on a Jira, Atlassian or Confluence server is refused | `Point7Jira` |
+| 8 one heading | The gate refuses a round with two Reviewer or two Security entries, unequal round numbers, or a Reviewer round after the Security one; §11 checks the returned block has exactly one heading; an unreadable round is answered with a new round, not a rewrite | `Point8Gate` |
+| 9 fixture placement | Recorded in "Choices that differ from the spec" above | `Docs` |
+
+Evidence of the F4 smoke after these fixes, redacted and short: [`docs/evidence/f4-smoke.md`](evidence/f4-smoke.md).
+
+CI_AND_SMOKE
 
 ## F3: task file ownership and parallel coders in worktrees
 

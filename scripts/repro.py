@@ -5,27 +5,37 @@ Standard library only.
 Usage (run by the /flok orchestrator from the project folder, never by a
 specialist; the guard refuses it from a subagent):
   python3 repro.py begin  --task-dir .context/tasks/<task>
-  python3 repro.py run    --task-dir ... --test <path> --name "<test name>" [--expect "<text>"]
-  python3 repro.py verify --task-dir ...
+  python3 repro.py run    --task-dir ... --test <path> --name "<test name>" --expect "<text>"
+  python3 repro.py verify --task-dir ... [--anchor <the anchor run printed>]
   python3 repro.py status --task-dir ...
   python3 repro.py unlock --task-dir ...
 
 begin   Before the Tester is dispatched: notes the code as it is (a snapshot
-        of the working tree, made without touching the index), so that `run`
-        can tell whether the Tester changed anything besides its test. Only the
-        first `begin` of a task counts.
-run     Runs the profile's `repro` command on the one test file and reads the
-        report the runner writes (jest JSON, JUnit XML from pytest or
-        node --test, or flutter's JSON). The test is a reproduction only if
-        the file ran, the named test failed, no other test in the file failed,
-        and it failed on an assertion; a thrown error counts only if the
-        Tester named its text with --expect, and then the failure must contain
-        that text. On a reproduction the test is locked: repro.json records
-        its path, name and sha256, and the code as it is now, which is what a
-        fix is measured against.
-verify  After the fix: refuses if the locked test changed in any way, runs it
-        again and requires it to pass, then counts the lines the fix changed
-        (the test left out) against `fix_max_lines` from the profile.
+        of the working tree, made without touching the index) and the repro
+        command, so that `run` can tell whether the Tester changed anything
+        besides its test, the profile included. Only the first `begin` of a
+        task counts.
+run     Runs the repro command noted at begin on the one test file, twice, and
+        reads the report the runner writes (jest JSON, JUnit XML from pytest or
+        node --test, or flutter's JSON). The test is a reproduction only if,
+        in both runs, the file ran, the named test failed, no other test in
+        the file failed, and the failure contains the --expect text (which is
+        required); a thrown error counts as well as an assertion, since the
+        Tester named its text. On a reproduction the test is locked:
+        repro.json records its path, name, sha256 and the command, and so does
+        the message of a snapshot commit under refs/flok/repro/ whose tree
+        holds the code and the test as they are now, which is what a fix is
+        measured against. It prints an `anchor`: a sha256 over the test's
+        sha256, its name, the --expect text and the command. The orchestrator
+        notes it where specialists cannot write and gives it to verify.
+verify  After the fix: refuses (exit 3) if the test differs from the one in the
+        snapshot commit, if repro.json differs from the commit's record, if
+        the anchor given differs, or if the profile's repro command is no
+        longer the locked one. Then runs the test twice with the locked command
+        and requires it to pass both times, counts the lines the fix changed
+        (the test left out) against `fix_max_lines` from the profile, and
+        lists the changed files that configure the test runner
+        (`runner_config`), which the developer has to see.
 status  What is begun and locked, and the command that will run.
 unlock  Removes the lock. Only on the developer's word.
 
@@ -37,16 +47,21 @@ runner writes its report, both quoted for the shell. A profile written before
 F4 has no `repro` entry: the plugin's profile for the same stack is used.
 
 Exit codes:
-  0  run: reproduced and locked. verify: the test passes, unchanged. Others: done.
-  1  run: the test passed, so the bug is not reproduced. verify: it still fails.
+  0  run: reproduced twice and locked. verify: the test passes twice, unchanged.
+     Others: done.
+  1  run: the test passed, so the bug is not reproduced. verify: it still
+     fails, in one run or both.
   2  cannot run: no begin, already locked, no lock, no repro command, no such
-     test file, something unreadable. Nothing was locked.
-  3  verify: the locked test was changed or deleted.
+     test file, an --expect too short to mean anything, something
+     unreadable. Nothing was locked.
+  3  verify: the locked test, its record, its snapshot or the repro command
+     was changed or deleted, or the anchor does not match.
   4  run: the test failed for another reason: the file did not compile or
      load, setup or a fixture failed, the test is not there, another test in
-     the file failed, it threw an error the Tester did not name, the failure
-     does not contain the --expect text, the runner timed out or wrote no
-     report, or the Tester changed other files too. Nothing was locked.
+     the file failed, no --expect was given or the failure does not contain
+     it, the runner timed out or wrote no report, the two runs disagree
+     (flaky), or the Tester changed other files too, the repro command in the
+     profile included. Nothing was locked.
 """
 import argparse
 import datetime
@@ -70,6 +85,15 @@ FAILING = 1
 DEFAULT_LIMIT = 80
 MAX_TIMEOUT = 540  # the Bash tool stops a call after 600 seconds
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+SNAPSHOT_MESSAGE = "flok snapshot: do not push"
+ANCHORED = ("test", "name", "expect", "sha256", "config")
+MIN_EXPECT = 3
+# Changed files that configure how a test runs. A fix that touches one can make
+# the locked test pass without fixing anything, so the developer sees them.
+RUNNER_CONFIG = re.compile(r"(^|/)(package\.json|(jest|vitest|babel|karma)\.config\.[^/]+|\.babelrc[^/]*|"
+                           r"\.swcrc|tsconfig[^/]*\.json|jest\.setup[^/]*|setupTests[^/]*|\.mocharc[^/]*|"
+                           r"pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini|conftest\.py|pubspec\.yaml|"
+                           r"dart_test\.yaml|analysis_options\.yaml|flutter_test_config\.dart)$|(^|/)__mocks__/")
 
 
 class Stop(Exception):
@@ -110,16 +134,44 @@ class Task:
         tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         os.replace(str(tmp), str(path))
 
-    def snapshot(self, name):
+    def tree_now(self):
+        return worktrees.snapshot(self.top, [self.prefix + ".context", self.prefix + ".flok"],
+                                  others=worktrees.others_below(self.top))
+
+    def snapshot(self, name, record=None):
         """The tree of the working tree as it is now (no .context/, no .flok/),
-        held under refs/flok/repro/ so git keeps it. None without git."""
+        held under refs/flok/repro/ so git keeps it, with `record` as JSON in
+        the commit message. None without git."""
         if self.top is None:
             return None
-        tree = worktrees.snapshot(self.top, [self.prefix + ".context", self.prefix + ".flok"],
-                                  others=worktrees.others_below(self.top))
-        commit = worktrees.line(self.top, "commit-tree", tree, "-m", "flok snapshot: do not push")
+        tree = self.tree_now()
+        message = SNAPSHOT_MESSAGE + ("\n\n" + json.dumps(record, sort_keys=True) if record is not None else "")
+        commit = worktrees.line(self.top, "commit-tree", tree, "-m", message)
         worktrees.git(self.top, "update-ref", self.refs + name, commit)
         return tree
+
+    def snapshot_record(self, name):
+        """(tree, record) of the snapshot commit `name`, or None if the ref is gone."""
+        commit = worktrees.maybe(self.top, "rev-parse", "--verify", "-q", self.refs + name + "^{commit}")
+        if not commit:
+            return None
+        text = os.fsdecode(worktrees.git(self.top, "cat-file", "commit", commit.strip()))
+        header, _, message = text.partition("\n\n")
+        tree = re.search(r"^tree ([0-9a-f]+)$", header, re.M).group(1)
+        body = message.split("\n\n", 1)[1] if "\n\n" in message else ""
+        try:
+            record = json.loads(body) if body.strip() else {}
+        except ValueError:
+            record = {}
+        return tree, record
+
+    def blob_matches(self, tree, test, path):
+        """True if the file at `path` is the blob `test` has in `tree`."""
+        want = worktrees.maybe(self.top, "rev-parse", "--verify", "-q", "%s:%s" % (tree, self.prefix + test))
+        if not want or not path.is_file():
+            return False
+        have = worktrees.line(self.top, "hash-object", "--path", self.prefix + test, str(path))
+        return want.strip() == have.strip()
 
     def changed(self, old, new):
         """Paths from the project folder that differ between two trees."""
@@ -331,7 +383,7 @@ def read_dart(path, project, test):
 READERS = {"jest-json": read_jest, "junit-xml": read_junit, "dart-json": read_dart}
 
 
-def judge(config, report, code, timeout, project, test, name, expect):
+def judge(config, report, code, timeout, project, test, name, expect, need_expect=True):
     """(outcome, reason, failure text, the named case or None)."""
     if code is None:
         return OTHER, "the test run timed out after %s s" % timeout, "", None
@@ -369,6 +421,10 @@ def judge(config, report, code, timeout, project, test, name, expect):
         first = case.message.splitlines()[0] if case.message else "an error"
         return OTHER, ("the test threw an error (%s) instead of failing an assertion. If that error is the bug, "
                        "run again with --expect and text from it" % first), case.message, case
+    if need_expect:
+        return OTHER, ("the test failed on an assertion, but no --expect was given: run again with --expect and "
+                       "text from the failure that shows the bug (the expected or the actual value)"), \
+            case.message, case
     return REPRODUCED, "reproduced", case.message, case
 
 
@@ -389,6 +445,23 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def anchored(record):
+    return {key: record.get(key) for key in ANCHORED}
+
+
+def anchor_of(record):
+    """The sha256 the orchestrator notes: over the test's sha256, its name, the
+    --expect text and the repro command."""
+    return hashlib.sha256(json.dumps(anchored(record), sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def current_config(project):
+    try:
+        return repro_config(project)[0]
+    except Stop:
+        return None
+
+
 def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -397,8 +470,9 @@ def begin(task, args):
     existing = task.read(task.begin_file)
     if existing:
         return {"result": "begun", "already": True, "at": existing.get("at")}, 0
-    tree = task.snapshot("begin")
-    data = {"at": now(), "tree": tree, "git": tree is not None}
+    config = current_config(task.project)
+    tree = task.snapshot("begin", {"config": config})
+    data = {"at": now(), "tree": tree, "git": tree is not None, "config": config}
     task.write(task.begin_file, data)
     return {"result": "begun", "already": False, "at": data["at"], "git": data["git"]}, 0
 
@@ -410,64 +484,129 @@ def run(task, args):
     started = task.read(task.begin_file)
     if not started:
         raise Stop(CANNOT, "run `repro.py begin` before the Tester is dispatched, then run this again")
-    config, _ = repro_config(task.project)
+    if args.expect is not None and len(args.expect.strip()) < MIN_EXPECT:
+        raise Stop(CANNOT, "--expect %r is too short to show the bug: give text from the failure, such as the "
+                   "expected or the actual value" % args.expect)
+    config = repro_config(task.project)[0]
     test = project_path(task.project, args.test)
-    if started.get("tree") and task.top is not None:
-        now_tree = worktrees.snapshot(task.top, [task.prefix + ".context", task.prefix + ".flok"],
-                                      others=worktrees.others_below(task.top))
-        extra = [p for p in task.changed(started["tree"], now_tree) if p != test]
+
+    def other(reason):
+        return {"result": "other", "reason": reason, "test": test, "name": args.name, "failure": ""}, OTHER
+
+    begin_tree, noted = started.get("tree"), started.get("config")
+    if started.get("git") and task.top is not None:
+        found = task.snapshot_record("begin")
+        if found is None:
+            return other("the snapshot noted at begin (%sbegin) is gone, so it cannot be told what the Tester "
+                         "changed" % task.refs)
+        begin_tree, noted = found[0], found[1].get("config", noted)
+    if noted is not None and noted != config:
+        return other("the repro command in .flok/profile.json changed since begin (it was %r): the reproduction "
+                     "runs only with the command noted before the Tester started" % noted.get("run"))
+    if begin_tree and task.top is not None:
+        extra = [p for p in task.changed(begin_tree, task.tree_now()) if p != test]
         if extra:
-            return {"result": "other", "reason": "the Tester changed other files besides its test, so the test "
-                    "does not run on the current code: %s" % ", ".join(extra), "test": test, "name": args.name,
-                    "failure": ""}, OTHER
-    n, report, code, log, command, timeout = run_command(task, config, test)
-    outcome, reason, failure, case = judge(config, report, code, timeout, task.project, test, args.name, args.expect)
-    result = {"result": {REPRODUCED: "reproduced", PASSED: "passed"}.get(outcome, "other"), "reason": reason,
-              "test": test, "name": args.name, "failure": short(failure), "run": n,
-              "log": str(log), "report": str(report)}
-    if outcome == REPRODUCED:
-        lock = {"test": test, "name": args.name, "full_name": case.full, "expect": args.expect,
-                "sha256": sha256(task.project / test), "base_tree": task.snapshot("base"), "run": n,
-                "command": command, "locked_at": now()}
-        task.write(task.lock_file, lock)
-        result["locked"] = str(task.lock_file)
-    return result, outcome
+            return other("the Tester changed other files besides its test, so the test does not run on the "
+                         "current code: %s" % ", ".join(extra))
+    runs = []
+    for _ in range(2):
+        n, report, code, log, command, timeout = run_command(task, config, test)
+        outcome, reason, failure, case = judge(config, report, code, timeout, task.project, test, args.name,
+                                               args.expect)
+        runs.append(n)
+        result = {"result": {REPRODUCED: "reproduced", PASSED: "passed"}.get(outcome, "other"), "reason": reason,
+                  "test": test, "name": args.name, "failure": short(failure), "run": runs[0], "runs": list(runs),
+                  "log": str(log), "report": str(report)}
+        if outcome != REPRODUCED:
+            if len(runs) == 2:
+                result.update(result="other", reason="flaky: run %d reproduced the bug, but run %d did not (%s)"
+                              % (runs[0], runs[1], reason))
+                return result, OTHER
+            return result, outcome
+        if len(runs) == 1:
+            first = result
+    result = dict(first, runs=list(runs))
+    record = {"test": test, "name": args.name, "expect": args.expect, "sha256": sha256(task.project / test),
+              "config": config}
+    lock = dict(record, full_name=case.full, base_tree=task.snapshot("base", record), run=runs[0], runs=runs,
+                command=command, anchor=anchor_of(record), locked_at=now())
+    task.write(task.lock_file, lock)
+    result.update(locked=str(task.lock_file), anchor=lock["anchor"], sha256=record["sha256"])
+    return result, REPRODUCED
 
 
 def verify(task, args):
     lock = task.read(task.lock_file)
     if not lock:
         raise Stop(CANNOT, "no test is locked (%s): there is nothing to verify" % task.lock_file)
-    test = lock["test"]
+    test = str(lock.get("test", ""))
+
+    def changed(reason):
+        return {"result": "changed", "reason": reason, "test": test}, CHANGED
+
+    record, base_tree = lock, lock.get("base_tree")
+    if base_tree is not None and task.top is not None:
+        # Locked with git: the snapshot commit is the record, not repro.json.
+        found = task.snapshot_record("base")
+        if found is None:
+            return changed("the snapshot of the lock (%sbase) is gone, so the locked test cannot be checked. "
+                           "Tell the developer" % task.refs)
+        base_tree, record = found
+        differs = [key for key in ANCHORED if record.get(key) != lock.get(key)]
+        if differs:
+            return changed("repro.json was changed since %s was locked (%s differ from the snapshot commit's "
+                           "record)" % (record.get("test"), ", ".join(differs)))
+        test = str(record.get("test"))
+        if not task.blob_matches(base_tree, test, task.project / test):
+            return changed("the locked test %s is not the one in the snapshot commit: it was changed or deleted "
+                           "since it was locked. It must pass unchanged: put it back as it was locked" % test)
     path = task.project / test
-    if not path.is_file() or sha256(path) != lock["sha256"]:
-        return {"result": "changed", "reason": "the locked test %s was %s since it was locked. It must pass "
-                "unchanged: put it back as it was locked" % (test, "deleted" if not path.is_file() else "changed"),
-                "test": test}, CHANGED
-    config, limit = repro_config(task.project)
-    n, report, code, log, command, timeout = run_command(task, config, test)
-    outcome, reason, failure, case = judge(config, report, code, timeout, task.project, test, lock["name"], None)
-    failing = []
-    if outcome == PASSED:
-        failing = [c.full for c in READERS[config["format"]](report, task.project, test)[1]
-                   if c.status in ("failed", "error")]
-    passed = outcome == PASSED and not failing
+    if not path.is_file() or sha256(path) != record.get("sha256"):
+        return changed("the locked test %s was %s since it was locked. It must pass unchanged: put it back as it "
+                       "was locked" % (test, "deleted" if not path.is_file() else "changed"))
+    if args.anchor is not None and args.anchor.strip().lower() != anchor_of(record):
+        return changed("the lock does not match the anchor the orchestrator noted when the test was locked")
+    config = record.get("config")
+    profile_config, limit = repro_config(task.project)
+    if config is None:  # locked before the command was part of the lock
+        config = profile_config
+    elif profile_config != config:
+        return changed("the repro command in .flok/profile.json changed since the lock (it was %r). The locked "
+                       "test runs only with the locked command: put the profile back" % config.get("run"))
+    runs, outcomes = [], []
+    for _ in range(2):
+        n, report, code, log, command, timeout = run_command(task, config, test)
+        outcome, reason, failure, case = judge(config, report, code, timeout, task.project, test, record["name"],
+                                               None, need_expect=False)
+        failing = []
+        if outcome == PASSED:
+            failing = [c.full for c in READERS[config["format"]](report, task.project, test)[1]
+                       if c.status in ("failed", "error")]
+        if failing:
+            reason = "the locked test passes, but another test in its file fails: %s" % "; ".join(failing)
+        elif outcome == REPRODUCED:
+            reason = "the locked test still fails"
+        runs.append(n)
+        outcomes.append((outcome == PASSED and not failing, reason, failure))
+        if not outcomes[-1][0] and len(runs) == 1:
+            break
+    passed = all(ok for ok, _, _ in outcomes)
     if passed:
-        reason = "the locked test passes, unchanged"
-    elif failing:
-        reason = "the locked test passes, but another test in its file fails: %s" % "; ".join(failing)
-    elif outcome == REPRODUCED:
-        reason = "the locked test still fails"
+        reason, failure = "the locked test passes, unchanged, in both runs", ""
+    elif len(outcomes) == 2 and outcomes[0][0]:
+        reason, failure = "flaky: run %d passed, but run %d did not (%s)" % (runs[0], runs[1], outcomes[1][1]), \
+            outcomes[1][2]
+    else:
+        reason, failure = outcomes[-1][1], outcomes[-1][2]
     lines = files = None
-    if lock.get("base_tree") and task.top is not None:
-        now_tree = worktrees.snapshot(task.top, [task.prefix + ".context", task.prefix + ".flok"],
-                                      others=worktrees.others_below(task.top))
-        lines, files = task.numstat(lock["base_tree"], now_tree, test)
-    result = {"result": "passed" if passed else "failing", "test": test, "name": lock["name"],
-              "reason": reason,
-              "failure": short(failure), "run": n, "log": str(log),
+    if base_tree and task.top is not None:
+        lines, files = task.numstat(base_tree, task.tree_now(), test)
+    result = {"result": "passed" if passed else "failing", "test": test, "name": record["name"],
+              "reason": reason, "failure": short(failure), "run": runs[0], "runs": runs, "log": str(log),
               "changed_lines": lines, "files": files, "limit": limit,
-              "oversize": lines is not None and lines > limit}
+              "oversize": lines is not None and lines > limit,
+              "runner_config": [f for f in files or [] if RUNNER_CONFIG.search(f)],
+              "anchor_checked": args.anchor is not None}
     return result, 0 if passed else FAILING
 
 
@@ -517,7 +656,9 @@ def main(argv):
         if name == "run":
             command.add_argument("--test", required=True, help="the test file, from the project folder")
             command.add_argument("--name", required=True, help="the test's name, as the runner reports it")
-            command.add_argument("--expect", help="text the failure must contain")
+            command.add_argument("--expect", help="text the failure must contain (required for a reproduction)")
+        if name == "verify":
+            command.add_argument("--anchor", help="the anchor `run` printed, as the orchestrator noted it")
     args = parser.parse_args(argv)
     project = Path(args.project).resolve()
     task_dir = Path(args.task_dir)
@@ -537,9 +678,9 @@ def main(argv):
         print("flok repro: could not read or write: %s" % error, file=sys.stderr)
         return CANNOT
     print(json.dumps(result, indent=2))
-    labels = {("run", 0): "reproduced, and the test is locked", ("run", 1): "not reproduced: the test passed",
+    labels = {("run", 0): "reproduced twice, and the test is locked", ("run", 1): "not reproduced: the test passed",
               ("run", 4): "not reproduced: it failed for another reason", ("verify", 0): "the locked test passes",
-              ("verify", 1): "the locked test still fails", ("verify", 3): "the locked test was changed"}
+              ("verify", 1): "the locked test still fails", ("verify", 3): "the locked test or its lock was changed"}
     if (args.command, code) in labels:
         print("flok repro %s: %s" % (args.command, labels[(args.command, code)]), file=sys.stderr)
     return code

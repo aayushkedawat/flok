@@ -63,3 +63,32 @@ What was checked in the Claude Code docs and against Claude Code 2.1.353 for F4:
 **Where its state lives.** `repro.json` in the task folder, written only by `scripts/repro.py`, as `wave.json` is by `worktrees.py`. No new key in `status.json`; the mode is told by the intake file (`00-bug.md` or `00-review.md`) and the stage names.
 
 **Why the security agent does not write the log.** It runs at the same time as the Reviewer, which appends to `04-review-log.md`. Two writers of one file at once lose a round. The security agent has only Read, Glob and Grep and returns its round; the orchestrator appends it once both have finished. `review_gate.py` then reads both rounds and the scan, so the gate does not rest on either agent's verdict.
+
+### The lock, after the review of PR #5
+
+The first version of the lock rested on files a specialist could rewrite. Now:
+
+- **The repro command is part of the lock.** `begin` notes it, `run` refuses a profile whose command changed since (exit 4), and `run` and `verify` both run the noted command. `verify` refuses (exit 3) a profile whose command is no longer the locked one, so a Coder cannot swap in a command that writes a passing report.
+- **The test's content is anchored in git.** On a reproduction, `run` makes a snapshot commit under `refs/flok/repro/<task>-<hash>/base` whose tree holds the code and the test, and whose message holds the record (test, name, `--expect`, sha256, command). `verify` checks the test against the blob in that tree and `repro.json` against that record, not against `repro.json` alone.
+- **The orchestrator keeps its own copy.** `run` prints an `anchor`, a sha256 over the record. The orchestrator writes it into the `reproduced` history note of `status.json`, which a specialist cannot write in a fix task, and passes it to `verify --anchor`. Without git this is the only anchor outside `repro.json`.
+- **Twice, and with `--expect`.** `run` runs the test twice and locks only if both runs fail on the named test with the `--expect` text in the failure; `verify` requires two passes. A test that disagrees with itself is reported as `flaky`.
+- **The guard folds letter case** when it compares paths with the locked ones, and in a fix task it keeps specialists away from `status.json`, `repro.json`, `repro/`, `.flok/`, `.context/active-task.txt`, `.context/config.json` and `refs/flok/`: Write and Edit, shell writes it can read (redirects, `tee`, `cp`, `mv`, `sed -i`, `git checkout`, ...), and inline interpreter code (`python3 -c`, `node -e`, a heredoc fed to an interpreter) that names any of them or the locked test.
+
+### What a determined agent with a shell can still do
+
+The guard reads the words of a command. It does not see what a program does once it runs. A specialist that writes a script to a file under a harmless name and then runs it (`python3 tool.py`) can change any file the user can. Here is what that buys it, and what catches it:
+
+| What it changes | Caught by |
+| --- | --- |
+| The locked test | `verify`: the test is not the blob in the snapshot commit (exit 3) |
+| `repro.json` (a new sha, command or name) | `verify`: it differs from the snapshot commit's record (exit 3) |
+| The repro command in `.flok/profile.json` | `run` (exit 4) or `verify` (exit 3): not the noted command |
+| The snapshot commit and ref too, rebuilt with `git hash-object`, `commit-tree` and `update-ref` from inside the script, plus `repro.json` | `verify --anchor`: the record no longer gives the anchor the orchestrator noted (exit 3) |
+| All of the above **and** the anchor in `status.json`'s history note, before a session resumes | **Nothing in the scripts.** In the same session the orchestrator still has the anchor `run` printed in its own context, and §9 tells it to use that one. After a resume it reads the forged note. |
+| `status.json`'s stage set to `shipped` or `reviewed` | The guard is then off for the rest of the task. `verify` and `review_gate.py` still run, and the orchestrator sees a stage it did not write. Nothing refuses it by itself. |
+| Files git ignores (`node_modules/`, build output, caches), for example a patched test runner or dependency | **Nothing.** Snapshots, the "changed other files" check, the fix size and `runner_config` see only what git does not ignore. A failing reproduction or a passing fix can be faked this way. |
+| Test-runner configuration git tracks (jest or pytest config, `package.json`, `conftest.py`, setup and `__mocks__` files) | `verify` lists them in `runner_config`, and §9 stops for the developer. It does not refuse them: a real fix sometimes needs one. |
+| A fix that special-cases the test's input | The Reviewer and the developer. No script can tell. |
+| Secrets or emails written into `.context/tasks/` | Not caught. The guard checks only Write, Edit, redirects and `tee`, and only text that its patterns match. |
+
+The guard also compares paths with letter case folded but not Unicode forms: on macOS's disk, a name written in another Unicode normal form reaches the same file and is not seen (the hash and snapshot checks still are).

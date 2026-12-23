@@ -10,16 +10,19 @@ Reads the latest Reviewer round and the latest Security round of
 written by security_scan.py). It passes only if:
 
   - both rounds are there, with the same round number, each once, and the
-    Security round is the last one in the log (a block that brings its own
-    Reviewer heading is refused);
+    Security round is the last round of any kind in the log (a block that
+    brings its own Reviewer heading is refused);
+  - each of the two rounds holds only the template's parts (see FORM below):
+    anything else, a second verdict, a heading of its own, prose, or the words
+    BLOCKER or MAJOR outside the findings table, makes the round unreadable
+    (exit 2) and the message says how to write it;
   - the Security round names the latest scan, and the project's files are as
     that scan saw them (nothing changed during the review);
   - the Reviewer's verdict is exactly "approved" and the Security verdict
     exactly "pass";
-  - each round has a findings table or the line "No findings.", and no
-    BLOCKER or MAJOR is written as a list item outside the table;
   - no finding in either round is an open BLOCKER or MAJOR. `resolved` closes
-    a finding only if an earlier round had it open at the same file and line;
+    a finding only if an earlier round of the same role had it open at the
+    same file, line and severity;
   - every scan hit is answered in the Security round: by a finding at the same
     file and line, of at least the hit's severity, or by a row in the
     dismissed table with a written reason.
@@ -30,12 +33,20 @@ with Severity one of BLOCKER, MAJOR, MINOR, NIT, and Status `open` or
 `resolved`. The dismissed table is
   | Hit | File:Line | Dismissed because |
 
+FORM. A Reviewer round holds, besides blank lines and a closing `---`:
+`**Verdict:** <word>` once, and either the findings table or the line
+`No findings.`. A Security round holds the same, `**Scan:** <file>` once, and
+may end with `### Scan hits dismissed` and the dismissed table. One-line HTML
+comments are allowed if they do not name a severity. Nothing else.
+
 Prints JSON: {"pass": true|false, "problems": [...], ...}.
 
 Exit codes:
   0  pass: ship may be offered to the developer
   1  blocked: each problem is named
-  2  cannot run: no log, or a table it cannot read (the message says which)
+  2  cannot run: no log, or a round it cannot read: a table out of form, or
+     anything outside the template's form (the message says which, and how
+     to write it)
 """
 import argparse
 import json
@@ -51,8 +62,13 @@ FINDINGS = ["Severity", "File", "Line", "Finding", "Fix", "Status"]
 DISMISSED = ["Hit", "File:Line", "Dismissed because"]
 CLOSED = ("resolved", "fixed")
 HEADING = re.compile(r"^##\s+.*\bRound\s+(\d+)\b.*?\b(Reviewer|Security)\s*$")
+# Any other round's heading (Tester, ...): it ends a round. Any other line
+# starting with # stays inside the round it is in, where the form refuses it.
+OTHER_ROUND = re.compile(r"^##\s+.*\bRound\s+(\d+)\b")
+SEVERITY_WORD = re.compile(r"\b(blocker|major)s?\b", re.IGNORECASE)
+COMMENT = re.compile(r"^<!--.*-->$")
+DISMISSED_HEADING = "### Scan hits dismissed"
 EMPTY = ("", "-", "—", "–", "n/a", "none", "...")
-LISTED_SEVERITY = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s.*\b(BLOCKER|MAJOR)\b")
 
 
 class Stop(Exception):
@@ -64,19 +80,84 @@ def cells(line):
 
 
 def sections(text):
-    """[(kind, round, lines)] of the Reviewer and Security rounds, in order."""
+    """[(kind, round, lines)] of every round, in order. kind is Reviewer,
+    Security or Other. Only a round heading ends a round: any other heading
+    stays in the round's lines, for form() to refuse."""
     found, current = [], None
     for line in text.splitlines():
-        if line.startswith("## ") or line.startswith("##\t"):
-            match = HEADING.match(line.strip())
-            current = (match.group(2), int(match.group(1)), []) if match else None
-            if current:
-                found.append(current)
-        elif line.startswith("# "):
-            current = None
+        match = HEADING.match(line.strip()) if line.startswith("##") else None
+        other = OTHER_ROUND.match(line.strip()) if line.startswith("##") and not match else None
+        if match:
+            current = (match.group(2), int(match.group(1)), [])
+            found.append(current)
+        elif other:
+            current = ("Other", int(other.group(1)), [])
+            found.append(current)
         elif current:
             current[2].append(line)
     return found
+
+
+def form(kind, number, lines):
+    """What in one round is not the template's form: [message], empty if none."""
+    wrong, count, block = [], {"verdict": 0, "scan": 0, "none": 0, "findings": 0, "dismissed": 0,
+                               "heading": 0}, False
+    after_heading = False
+    for n, raw in enumerate(lines, start=1):
+        line = raw.strip()
+        if line.startswith("|"):
+            if not block:
+                header = cells(line)
+                if header == FINDINGS:
+                    count["findings"] += 1
+                    if after_heading:
+                        wrong.append("the findings table comes after %r" % DISMISSED_HEADING)
+                elif header == DISMISSED:
+                    count["dismissed"] += 1
+                    if not after_heading:
+                        wrong.append("the dismissed table has no %r line above it" % DISMISSED_HEADING)
+            block = True
+            continue
+        block = False
+        if not line or line == "---":
+            continue
+        if SEVERITY_WORD.search(line):
+            wrong.append("%r names a severity outside the findings table" % line[:100])
+        elif re.match(r"^\*\*Verdict:\*\*", line):
+            count["verdict"] += 1
+        elif kind == "Security" and re.match(r"^\*\*Scan:\*\*", line):
+            count["scan"] += 1
+        elif line == "No findings.":
+            count["none"] += 1
+        elif kind == "Security" and line == DISMISSED_HEADING:
+            count["heading"] += 1
+            after_heading = True
+        elif COMMENT.match(line):
+            continue
+        else:
+            wrong.append("%r is not part of the form" % line[:100])
+    if count["verdict"] != 1:
+        wrong.append("it has %d **Verdict:** lines, not one" % count["verdict"])
+    if kind == "Security" and count["scan"] != 1:
+        wrong.append("it has %d **Scan:** lines, not one" % count["scan"])
+    if count["findings"] + count["none"] != 1:
+        wrong.append("it has %d findings tables and %d \"No findings.\" lines: exactly one of the two"
+                     % (count["findings"], count["none"]))
+    if count["heading"] > 1 or count["dismissed"] > 1 or count["dismissed"] > count["heading"]:
+        wrong.append("it has %d %r lines and %d dismissed tables: at most one of each, the table under the line"
+                     % (count["heading"], DISMISSED_HEADING, count["dismissed"]))
+    return wrong
+
+
+def how(kind):
+    parts = "a heading, the line **Verdict:** <word>, "
+    if kind == "Security":
+        parts += "the line **Scan:** <file>, "
+    parts += "the findings table (%s) or the line \"No findings.\"" % " | ".join(FINDINGS)
+    if kind == "Security":
+        parts += ", and if hits are dismissed the line %r with the dismissed table under it" % DISMISSED_HEADING
+    return ("A %s round holds only %s, then ---; nothing else: no other heading, no prose, no list. Every "
+            "finding, of any severity, is a row of the findings table." % (kind, parts))
 
 
 def tables(kind, number, lines, seen=None):
@@ -126,42 +207,37 @@ def verdict_of(lines):
     return (field(lines, "Verdict") or "").strip().strip("*`_ ").strip().rstrip(".").lower()
 
 
-def shape(kind, number, lines, problems):
-    """Findings of one round, after checking it is in the form the gate reads."""
-    seen = []
-    findings, dismissed = tables(kind, number, lines, seen)
-    if not seen and not any(l.strip() == "No findings." for l in lines):
-        problems.append("%s Round %d has neither a findings table nor the line \"No findings.\"" % (kind, number))
-    for l in lines:
-        if not l.strip().startswith("|") and LISTED_SEVERITY.match(l):
-            problems.append("%s Round %d lists a BLOCKER or MAJOR outside the findings table: %s"
-                            % (kind, number, l.strip()[:120]))
-    return findings, dismissed
+def key(kind, row):
+    return (kind, row["file"].strip("`"), row["line"].strip(), row["severity"])
 
 
 def opened_before(rounds, index):
-    """{(file, line)} of findings open in the rounds before rounds[index]."""
+    """{(role, file, line, severity)} of findings open in the rounds before rounds[index]."""
     found = set()
     for kind, number, lines in rounds[:index]:
+        if kind not in ("Reviewer", "Security"):
+            continue
         try:
             rows, _ = tables(kind, number, lines)
         except Stop:
             continue
-        found |= {(r["file"].strip("`"), r["line"]) for r in rows if r["status"].lower() not in CLOSED}
+        found |= {key(kind, r) for r in rows if r["status"].lower() not in CLOSED}
     return found
 
 
-def closed(row, earlier):
-    return row["status"].lower() in CLOSED and (row["file"].strip("`"), row["line"]) in earlier
+def closed(kind, row, earlier):
+    return row["status"].lower() in CLOSED and key(kind, row) in earlier
 
 
 def open_problems(kind, number, findings, earlier, problems):
     for row in findings:
-        if row["severity"] not in ("BLOCKER", "MAJOR") or closed(row, earlier):
+        if row["severity"] not in ("BLOCKER", "MAJOR") or closed(kind, row, earlier):
             continue
         if row["status"].lower() in CLOSED:
-            problems.append("%s Round %d: %s at %s is marked %s, but no earlier round had it open: %s"
-                            % (kind, number, row["severity"], where(row), row["status"], row["finding"]))
+            problems.append("%s Round %d: %s at %s is marked %s, but no earlier %s round had a %s open at that "
+                            "file and line: %s"
+                            % (kind, number, row["severity"], where(row), row["status"], kind, row["severity"],
+                               row["finding"]))
         else:
             problems.append("%s Round %d: open %s at %s: %s" % (kind, number, row["severity"], where(row),
                                                               row["finding"]))
@@ -230,15 +306,26 @@ def gate(task_dir):
         if reviewer[-1][1] != security[-1][1]:
             problems.append("the latest Reviewer round is Round %d but the latest Security round is Round %d"
                             % (reviewer[-1][1], security[-1][1]))
-        if rounds[-1][0] != "Security":
-            problems.append("a Reviewer round comes after the latest Security round (Round %d): the Security "
-                            "round is appended last" % security[-1][1])
+        if rounds[-1] is not security[-1]:
+            problems.append("a %s round comes after the latest Security round (Round %d): the Security "
+                            "round is appended last" % (rounds[-1][0].replace("Other", "later"), security[-1][1]))
+
+    unreadable = []
+    for found in (reviewer, security):
+        if found:
+            kind, number, lines = found[-1]
+            wrong = form(kind, number, lines)
+            if wrong:
+                unreadable.append("%s Round %d is not in the form the gate reads: %s. %s"
+                                  % (kind, number, "; ".join(wrong), how(kind)))
+    if unreadable:
+        raise Stop(" | ".join(unreadable))
 
     if not reviewer:
         problems.append("04-review-log.md has no Reviewer round")
     else:
         kind, number, lines = reviewer[-1]
-        findings, _ = shape(kind, number, lines, problems)
+        findings, _ = tables(kind, number, lines)
         verdict = verdict_of(lines)
         if verdict != "approved":
             problems.append("the Reviewer's verdict in Round %d is %r, not approved" % (number, verdict or "missing"))
@@ -254,13 +341,13 @@ def gate(task_dir):
         problems.append("04-review-log.md has no Security round")
         return result, problems
     kind, number, lines = security[-1]
-    findings, dismissed = shape(kind, number, lines, problems)
+    findings, dismissed = tables(kind, number, lines)
     verdict = verdict_of(lines)
     if verdict != "pass":
         problems.append("the Security verdict in Round %d is %r, not pass" % (number, verdict or "missing"))
     earlier = opened_before(rounds, rounds.index(security[-1]))
     open_problems(kind, number, findings, earlier, problems)
-    findings = [r for r in findings if r["status"].lower() not in CLOSED or closed(r, earlier)]
+    findings = [r for r in findings if r["status"].lower() not in CLOSED or closed(kind, r, earlier)]
     if scan_name is None:
         return result, problems
     named = (field(lines, "Scan") or "").strip("` ")

@@ -155,7 +155,7 @@ Points 1, 3, 4, 6, 7 and 8 of the third round were found fixed; five small fixes
 
 **Smoke**: not run. None of this changes the accepted form of a normal round: the agents write the template heading, and every heading in the last smoke's logs and in the tests has that form.
 
-**CI**: CI4_LINE
+**CI** (GitHub Actions, 0e78d7b, the last code change): 482 tests on Python 3.9 (ubuntu-24.04) and 3.x (ubuntu-latest), OK, one skip (the F3 letter-case test, by design on Linux).
 
 ## F3: task file ownership and parallel coders in worktrees
 

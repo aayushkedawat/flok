@@ -294,6 +294,30 @@ def others_below(top, known=()):
     return found
 
 
+def folder_digest(place):
+    """sha256 over the names and bytes of every file below `place` (links by
+    their target), or None if there is no such folder. Used by the review
+    to see that .flok/ did not change."""
+    if not os.path.isdir(place):
+        return None
+    digest = hashlib.sha256()
+    for folder, dirs, files in sorted(os.walk(place)):
+        dirs.sort()
+        for name in sorted(files):
+            path = os.path.join(folder, name)
+            digest.update(os.path.relpath(path, place).encode("utf-8", "surrogateescape") + b"\0")
+            try:
+                if os.path.islink(path):
+                    digest.update(b"link:" + os.readlink(path).encode("utf-8", "surrogateescape"))
+                else:
+                    with open(path, "rb") as handle:
+                        digest.update(handle.read())
+            except OSError as error:
+                digest.update(b"unreadable:" + str(error.errno).encode())
+            digest.update(b"\0")
+    return digest.hexdigest()
+
+
 def under(path, places):
     return any(path.rstrip("/") == place or path.startswith(place + "/") for place in places)
 

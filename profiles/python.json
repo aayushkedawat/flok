@@ -8,5 +8,13 @@
     "test": { "run": "python3 -m pytest", "timeout": 900 },
     "lint": { "run": "ruff check .", "timeout": 300 },
     "format": { "run": "ruff format .", "timeout": 300 }
-  }
+  },
+  "repro": {"run": "python3 -m pytest {file} --junitxml={report} -p no:cacheprovider", "format": "junit-xml", "timeout": 300},
+  "fix_max_lines": 80,
+  "security": [
+    {"id": "unsafe-deserialisation", "severity": "MAJOR", "files": ["*.py"], "pattern": "\\b(pickle|cPickle|marshal|shelve)\\.loads?\\s*\\(|\\byaml\\.load\\s*\\((?![^)]*SafeLoader)", "message": "Deserialises data with pickle, marshal or yaml.load: it can run code. Use json or yaml.safe_load."},
+    {"id": "shell-true", "severity": "MAJOR", "files": ["*.py"], "pattern": "subprocess\\.\\w+\\(.*shell\\s*=\\s*True|\\bos\\.system\\s*\\(", "message": "Runs a command through the shell: command injection if any part comes from input."},
+    {"id": "log-credential", "severity": "MAJOR", "files": ["*.py"], "pattern": "\\b(print|logging\\.\\w+|logger\\.\\w+)\\s*\\(.*\\b(password|token|secret|authorization|request\\.(data|json|body|headers))\\b", "message": "Logs a credential or a request body."},
+    {"id": "sql-format", "severity": "MAJOR", "files": ["*.py"], "pattern": "\\.execute\\s*\\(\\s*f[\\\"']|\\.execute\\s*\\([^)]*%\\s*\\(", "message": "Builds SQL with string formatting: injection. Use parameters."}
+  ]
 }

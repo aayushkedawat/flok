@@ -1,0 +1,1 @@
+Order total is too low. Steps: GET /orders/o-1/total. Order o-1 has 2 x tea at 4 and 1 x cake at 3, so the total should be 11, but the endpoint returns 8. It looks like the last item of an order is never counted. Seen on staging, Node 22.

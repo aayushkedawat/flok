@@ -1,0 +1,7 @@
+{"protocolVersion":"0.1.1","runnerVersion":null,"pid":71616,"type":"start","time":0}
+{"suite":{"id":0,"platform":"vm","path":"/work/test/broken_test.dart"},"type":"suite","time":0}
+{"test":{"id":1,"name":"loading /work/test/broken_test.dart","suiteID":0,"groupIDs":[],"metadata":{"skip":false,"skipReason":null},"line":null,"column":null,"url":null},"type":"testStart","time":1}
+{"count":1,"time":4,"type":"allSuites"}
+{"testID":1,"error":"Failed to load \"/work/test/broken_test.dart\":\nCompilation failed for testPath=/work/test/broken_test.dart: test/broken_test.dart:2:37: Error: Undefined name 'missingThing'.\nvoid main() { test('x', () { expect(missingThing, 1); }); }\n                                    ^^^^^^^^^^^^\n.","stackTrace":"","isFailure":false,"type":"error","time":457}
+{"testID":1,"result":"error","skipped":false,"hidden":false,"type":"testDone","time":458}
+{"success":false,"type":"done","time":460}

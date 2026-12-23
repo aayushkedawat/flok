@@ -8,5 +8,12 @@
     "test": { "run": "npm test", "timeout": 900 },
     "lint": { "run": "npm run lint", "timeout": 300 },
     "format": { "run": "npm run format", "timeout": 300 }
-  }
+  },
+  "repro": {"run": "npm test -- --ci --json --outputFile={report} --runTestsByPath {file}", "format": "jest-json", "timeout": 300},
+  "fix_max_lines": 80,
+  "security": [
+    {"id": "log-request-data", "severity": "MAJOR", "files": ["*.ts", "*.js", "*.mjs", "*.cjs"], "pattern": "\\b(console\\.(log|info|debug|warn|error)|logger\\.(log|info|debug|warn|error|verbose))\\s*\\(.*\\b(body|req\\.body|request\\.body|headers|authorization|password|token|cookie)s?\\b", "message": "Logs a request body, headers or a credential: secrets and personal data end up in the logs."},
+    {"id": "raw-sql", "severity": "MAJOR", "files": ["*.ts", "*.js"], "pattern": "\\.(query|\\$queryRawUnsafe|\\$executeRawUnsafe)\\s*\\(\\s*`[^`]*\\$\\{", "message": "Builds SQL from a template string: injection. Use parameters."},
+    {"id": "eval", "severity": "MAJOR", "files": ["*.ts", "*.js"], "pattern": "\\b(eval|new Function)\\s*\\(", "message": "Runs text as code."}
+  ]
 }

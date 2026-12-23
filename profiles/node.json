@@ -8,5 +8,13 @@
     "test": { "run": "npm test", "timeout": 900 },
     "lint": { "run": "npm run lint --if-present", "timeout": 300, "only_if_package_script": "lint" },
     "format": { "run": "npm run format --if-present", "timeout": 300, "only_if_package_script": "format" }
-  }
+  },
+  "repro": {"run": "node --test --test-reporter=junit --test-reporter-destination={report} {file}", "format": "junit-xml", "timeout": 300},
+  "fix_max_lines": 80,
+  "security": [
+    {"id": "log-request-data", "severity": "MAJOR", "files": ["*.ts", "*.js", "*.mjs", "*.cjs"], "pattern": "\\b(console\\.(log|info|debug|warn|error)|logger\\.(log|info|debug|warn|error|verbose))\\s*\\(.*\\b(body|req\\.body|request\\.body|headers|authorization|password|token|cookie)s?\\b", "message": "Logs a request body, headers or a credential: secrets and personal data end up in the logs."},
+    {"id": "raw-sql", "severity": "MAJOR", "files": ["*.ts", "*.js", "*.mjs", "*.cjs"], "pattern": "\\.(query|execute)\\s*\\(\\s*`[^`]*\\$\\{", "message": "Builds SQL from a template string: injection. Use parameters."},
+    {"id": "eval", "severity": "MAJOR", "files": ["*.ts", "*.js", "*.mjs", "*.cjs"], "pattern": "\\b(eval|new Function)\\s*\\(", "message": "Runs text as code."},
+    {"id": "child-process-shell", "severity": "MAJOR", "files": ["*.ts", "*.js", "*.mjs", "*.cjs"], "pattern": "\\b(exec|execSync)\\s*\\(\\s*`[^`]*\\$\\{", "message": "Runs a shell command built from a template string: command injection."}
+  ]
 }

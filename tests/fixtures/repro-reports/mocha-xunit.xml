@@ -1,0 +1,19 @@
+<testsuite name="Mocha Tests" tests="3" failures="1" errors="1" skipped="1" timestamp="Wed, 23 Dec 2026 09:14:02 GMT" time="0.007">
+<testcase classname="total sums" name="counts every item" time="0.001"><failure>Expected values to be strictly equal:
+
+2 !== 11
+
+      + expected - actual
+
+      -2
+      +11
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+2 !== 11
+
+    at Context.&lt;anonymous&gt; (/work/functions/lib/test/total.test.js:9:16)
+    at process.processImmediate (node:internal/timers:485:21)</failure></testcase>
+<testcase classname="total sums" name="is zero for no items" time="0"/>
+<testcase classname="total with the emulator" name="reads the stored order" time="0"><skipped/></testcase>
+</testsuite>

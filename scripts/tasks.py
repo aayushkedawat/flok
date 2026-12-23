@@ -60,6 +60,20 @@ class Unreadable(Exception):
     pass
 
 
+def git_runs(project):
+    try:
+        return subprocess.run(["git", "-C", str(project), "rev-parse", "--git-dir"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def in_repository(path):
+    """True if `path` or a folder above it holds .git (as worktrees.in_repository)."""
+    path = Path(os.path.abspath(str(path)))
+    return any(os.path.lexists(str(place / ".git")) for place in [path] + list(path.parents))
+
+
 def fold(text):
     """Equal for names that a file system may treat as the same."""
     return unicodedata.normalize("NFC", unicodedata.normalize("NFC", text).casefold())
@@ -218,9 +232,19 @@ def ignored_paths(project, paths):
         proc = subprocess.run(
             ["git", "-C", str(project), "check-ignore", "-z", "--stdin"],
             input=b"\0".join(os.fsencode(p) for p in paths) + b"\0",
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return []
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        proc, said = None, str(error)
+    else:
+        said = os.fsdecode(proc.stderr).strip()
+    # check-ignore: 0 some ignored, 1 none, 128 also for a path it will not
+    # answer for (beyond a symlink, in a submodule), which other checks name.
+    # Only git failing as a whole, in a repository, stops here.
+    if proc is None or proc.returncode not in (0, 1):
+        if in_repository(project) and (proc is None or not git_runs(project)):
+            raise Unreadable("git cannot tell which files it ignores: %s" % (said or "exit code %s" % proc.returncode))
+        if proc is None:
+            return []
     return [os.fsdecode(p) for p in proc.stdout.split(b"\0") if p]
 
 

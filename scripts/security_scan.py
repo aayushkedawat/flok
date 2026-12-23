@@ -233,21 +233,17 @@ def project_files(project, path):
 def tree_of(project):
     """(top, prefix, tree) of the project's working tree as it is now, .context/
     and .flok/ left out."""
-    try:
-        top = Path(worktrees.line(project, "rev-parse", "--show-toplevel"))
-    except worktrees.GitError:
+    top, prefix = worktrees.toplevel(project)
+    if top is None:
         raise Stop("%s is not in a git repository, so there is no change to scan." % project)
-    prefix = worktrees.line(project, "rev-parse", "--show-prefix")
     tree = worktrees.snapshot(top, [prefix + ".context", prefix + ".flok"], others=worktrees.others_below(top))
     return top, prefix, tree
 
 
 def scan(project, base_rev):
-    try:
-        top = Path(worktrees.line(project, "rev-parse", "--show-toplevel"))
-    except worktrees.GitError:
+    top, prefix = worktrees.toplevel(project)
+    if top is None:
         raise Stop("%s is not in a git repository, so there is no change to scan." % project)
-    prefix = worktrees.line(project, "rev-parse", "--show-prefix")
     if worktrees.maybe(top, "rev-parse", "--verify", "-q", "HEAD^{commit}"):
         try:
             commit = worktrees.line(top, "rev-parse", "--verify", "-q", "%s^{commit}" % base_rev)

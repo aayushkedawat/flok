@@ -165,6 +165,28 @@ def git(directory, *args):
     return proc.stdout.strip()
 
 
+def git_failure(directory, git_dir=()):
+    """git's own message if `directory` is in a repository (or --git-dir names
+    one) and git fails there; None if git works or there is no repository."""
+    try:
+        proc = subprocess.run(["git", "-C", directory] + list(git_dir) + ["rev-parse", "--git-dir"],
+                              capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as error:
+        said = str(error)
+    else:
+        if proc.returncode == 0:
+            return None
+        said = proc.stderr.strip() or "exit code %d" % proc.returncode
+    path = os.path.abspath(directory)
+    while not git_dir:
+        if os.path.lexists(os.path.join(path, ".git")):
+            break
+        if os.path.dirname(path) == path:
+            return None
+        path = os.path.dirname(path)
+    return said
+
+
 def repo_root(directory):
     top = git(directory, "rev-parse", "--show-toplevel")
     return os.path.realpath(top if top else directory)
@@ -634,6 +656,10 @@ def check_git(words, directory, shown):
             break
     if not args:
         return
+    if args[0] == "push" or (args[0] == "reset" and "--hard" in args):
+        broken = git_failure(directory, git_dir)
+        if broken:
+            raise Block("`%s` cannot be checked, because git fails here: %s" % (shown, broken))
     if args[0] == "push":
         check_push(args[1:], directory, shown, git_dir)
     elif args[0] == "reset":

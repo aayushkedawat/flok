@@ -145,12 +145,7 @@ class Task:
         self.folder = task_dir / "repro"
         self.begin_file = self.folder / "begin.json"
         self.lock_file = task_dir / "repro.json"
-        self.top, self.prefix = None, ""
-        try:
-            self.top = Path(worktrees.line(project, "rev-parse", "--show-toplevel"))
-            self.prefix = worktrees.line(project, "rev-parse", "--show-prefix")
-        except worktrees.GitError:
-            pass
+        self.top, self.prefix = worktrees.toplevel(project)  # GitError (code 2) if git fails in a repo
         place = hashlib.sha256(os.fsencode(self.prefix)).hexdigest()[:8]
         self.refs = "refs/flok/repro/%s-%s/" % (task_dir.name, place)
 
@@ -372,8 +367,9 @@ def read_junit(path, project, test):
         else:
             kind, status = "", "passed"
         full = "%s.%s" % (cls, name) if cls else name
-        cases.append(Case(name, full, status, kind, message,
-                          names={"%s::%s" % (cls, name), "%s::%s" % (test, name)}))
+        # mocha's xunit: classname is the describe titles joined by a space
+        names = {"%s::%s" % (cls, name), "%s::%s" % (test, name)} | ({"%s %s" % (cls, name)} if cls else set())
+        cases.append(Case(name, full, status, kind, message, names=names))
     return load, cases
 
 

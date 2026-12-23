@@ -112,6 +112,12 @@ def step(name):
 def git(cwd, *args, **options):
     """Output (bytes) of a git command that ignores the developer's hooks."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    # A sandbox that cannot read ~/.gitconfig switches it off with these two;
+    # without them every git call fails. They only switch configuration off.
+    if os.environ.get("GIT_CONFIG_GLOBAL") == os.devnull:
+        env["GIT_CONFIG_GLOBAL"] = os.devnull
+    if "GIT_CONFIG_NOSYSTEM" in os.environ:
+        env["GIT_CONFIG_NOSYSTEM"] = os.environ["GIT_CONFIG_NOSYSTEM"]
     for who in ("AUTHOR", "COMMITTER"):
         env["GIT_%s_NAME" % who] = "flok"
         env["GIT_%s_EMAIL" % who] = "flok@localhost"
@@ -136,6 +142,25 @@ def git(cwd, *args, **options):
 
 def line(cwd, *args, **options):
     return os.fsdecode(git(cwd, *args, **options)).strip("\n")
+
+
+def in_repository(path):
+    """True if `path` or a folder above it holds .git, which is where git looks
+    for a repository (git() leaves GIT_DIR out)."""
+    path = Path(os.path.abspath(str(path)))
+    return any(os.path.lexists(str(place / ".git")) for place in [path] + list(path.parents))
+
+
+def toplevel(project):
+    """(top, prefix) of the working tree `project` is in, or (None, "") if it
+    is in no git repository. If it is in one and git fails, GitError with git's
+    own message: never a silent run without git."""
+    try:
+        return Path(line(project, "rev-parse", "--show-toplevel")), line(project, "rev-parse", "--show-prefix")
+    except GitError:
+        if in_repository(project):
+            raise
+        return None, ""
 
 
 FLOK_REFS = "refs/flok/"
@@ -498,8 +523,8 @@ class Wave(object):
         except (OSError, ValueError) as error:
             raise Stop(WRONG, "cannot read %s: %s. The coders' folders are next to it; look at them "
                               "before you delete anything." % (self.file, error))
-        top = maybe(self.project, "rev-parse", "--show-toplevel")
-        self.top = Path(top).resolve() if top else None
+        top = toplevel(self.project)[0]
+        self.top = top.resolve() if top else None
         self.prefix = ""
         if self.top and self.top != self.project:
             self.prefix = str(self.project.relative_to(self.top)) + "/"

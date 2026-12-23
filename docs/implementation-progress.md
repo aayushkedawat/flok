@@ -1,5 +1,20 @@
 # Implementation progress
 
+## Guarded fix run: test names and git (branch `guarded-run-names`)
+
+The first fix run under agentkit's guard stopped at `repro_rejected` though the Tester's mocha test failed for the bug's reason. Tests: `tests/test_guarded_run.py`, with a mocha xunit report in `tests/fixtures/repro-reports/mocha-xunit.xml`.
+
+- **Test name.** The junit-xml reader in `scripts/repro.py` also takes `"<classname> <name>"`, which is mocha's describe titles and it title joined by spaces, for both run and verify. A name that fits two tests is still refused (code 4). `agents/flok-tester.md` says what NAME is for mocha and JUnit reports.
+- **git under the guard.** `worktrees.git()` keeps `GIT_CONFIG_GLOBAL` when it is exactly `os.devnull`, and keeps `GIT_CONFIG_NOSYSTEM`. It still drops every other `GIT_` variable and any other value of `GIT_CONFIG_GLOBAL`. Without this, every git call failed under the guard, and `repro.py begin` wrote `"git": false`.
+- **Never silently without git.** If the project is in a repository (a `.git` in it or above it) and git fails, the scripts now stop with git's own message. Only a folder in no repository goes on without git. What changed, script by script:
+  - `repro.py`: begin, run and verify stop with code 2. Before this, run locked a test without checking what else the Tester changed, and verify measured no fix.
+  - `worktrees.py`: stops with code 2. It used to say "not a git working tree".
+  - `review_gate.py`: stops with code 2. It used to skip the check that files changed during the review, and took a git failure for a moved HEAD.
+  - `security_scan.py`: now shows git's message instead of "not in a git repository".
+  - `tasks.py`: stops with code 2. It used to skip the check for ignored files. It still goes on past a path git will not answer for (beyond a symlink, in a submodule).
+  - `hooks/guard.py`: blocks `git push` and `git reset --hard` when it cannot check them. It used to let them through.
+  - `run_checks.py`, `detect_profile.py` and `hooks/events.py` do not call git.
+
 ## F4: security reviewer, fix mode, Jira read via MCP
 
 Status: **MERGED** into `main` as PR #5 (2bd6d40), 23 Dec 2026, approved by Aayush. Built on branch `flok-f4`. Follow-ups on branch `f4-followups` (below). Spec: `docs/milestones/F4.md`. GitHub CI: see "CI steps, run locally".

@@ -568,11 +568,11 @@ class ScriptsTheOrchestratorRuns(unittest.TestCase):
             if not command.split()[1].endswith("/scripts/worktrees.py"):
                 command += " x" if command.endswith(".py") else ""
             with self.subTest(call=command):
-                allowed = any(allows(p, command) for p in shell)
+                allowed = any(allows(p.replace("${pack}", PLUGIN_ROOT), command) for p in shell)
                 self.assertEqual(allowed, "/scripts/worktrees.py" not in command, command)
 
     def test_events_is_allowed_like_the_other_scripts(self):
-        self.assertIn("python3 */hooks/events.py *", pack()["permissions"]["shell"])
+        self.assertIn("python3 ${pack}/hooks/events.py *", pack()["permissions"]["shell"])
 
 
 class ShipStopRejected(unittest.TestCase):

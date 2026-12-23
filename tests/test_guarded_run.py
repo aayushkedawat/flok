@@ -264,6 +264,11 @@ class OtherScripts(unittest.TestCase):
             review_gate.moved(self.task_dir, {"head": self.head})
         self.assertIn("bad config", str(raised.exception))
 
+    def test_review_gate_a_git_failure_comparing_trees_is_a_stop_not_a_traceback(self):
+        with self.assertRaises(review_gate.Stop) as raised:  # main() turns Stop into code 2
+            review_gate.unchanged(self.task_dir, {"tree": "0" * 40})
+        self.assertIn("cannot be compared", str(raised.exception))
+
     def test_security_scan_says_what_git_said(self):
         proc = subprocess.run([sys.executable, str(SCAN), "--task-dir", str(self.task_dir)],
                               cwd=str(self.repo), capture_output=True, text=True, timeout=120,
@@ -300,6 +305,135 @@ class OtherScripts(unittest.TestCase):
                               text=True, cwd=str(self.repo), env=env, timeout=30)
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
         self.assertIn("bad config", proc.stderr)
+
+
+
+class GuardFolderForms(unittest.TestCase):
+    """git_failure() speaks only about a folder (or --git-dir) that is there as
+    written and is a repository where git fails. A folder not there yet, or a
+    word with an unexpanded $ or backtick, is judged as before PR #9: no new
+    block, and the push to main, the force push and refs/flok/ stay blocked."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        self.repo, self.origin = base / "repo", base / "origin.git"
+        self.repo.mkdir()
+        run = lambda cwd, *a: subprocess.run(GIT + list(a), cwd=str(cwd), check=True, capture_output=True)
+        run(base, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        run(self.repo, "init", "-q", "-b", "main")
+        (self.repo / "a.txt").write_text("a\n")
+        run(self.repo, "add", "-A")
+        run(self.repo, "commit", "-q", "-m", "first")
+        run(self.repo, "remote", "add", "origin", str(self.origin))
+        run(self.repo, "push", "-q", "-u", "origin", "main")
+        run(self.repo, "checkout", "-q", "-b", "flok/x")
+        (self.repo / "b.txt").write_text("b\n")
+        run(self.repo, "add", "-A")
+        run(self.repo, "commit", "-q", "-m", "second, not pushed")
+        task_dir = self.repo / ".context" / "tasks" / TASK
+        task_dir.mkdir(parents=True)
+        (task_dir / "status.json").write_text(json.dumps({"stage": "coding_in_progress"}))
+        (self.repo / ".context" / "active-task.txt").write_text(TASK + "\n")
+
+    def guard(self, command):
+        payload = {"tool_name": "Bash", "tool_input": {"command": command.replace("ORIGIN", str(self.origin))},
+                   "cwd": str(self.repo), "hook_event_name": "PreToolUse"}
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+        return subprocess.run([sys.executable, str(GUARD)], input=json.dumps(payload), capture_output=True,
+                              text=True, cwd=str(self.repo), env=env, timeout=30)
+
+    def judge(self, cases):
+        for command, code in cases:
+            with self.subTest(command=command):
+                proc = self.guard(command)
+                self.assertEqual(proc.returncode, code, proc.stderr)
+                if code == 2:
+                    self.assertNotIn("cannot be checked", proc.stderr)
+
+    def test_dash_c_quoted_variable(self):
+        self.judge([('git -C "$ROOT" push -u origin flok/x', 0),
+                    ('git -C "$ROOT" push origin main', 2),
+                    ('git -C "$ROOT" push --force origin flok/x', 2),
+                    ('git -C "$ROOT" push origin HEAD:refs/flok/repro/x', 2)])
+
+    def test_dash_c_pwd(self):
+        self.judge([("git -C $PWD push -u origin flok/x", 0),
+                    ("git -C $PWD push origin main", 2),
+                    ("git -C $PWD push -f origin flok/x", 2)])
+
+    def test_dash_c_command_substitution(self):
+        self.judge([('git -C "$(git rev-parse --show-toplevel)" push -u origin flok/x', 0),
+                    ('git -C "$(git rev-parse --show-toplevel)" push origin main', 2),
+                    ('git -C "$(git rev-parse --show-toplevel)" push origin +flok/x', 2)])
+
+    def test_dash_c_backticks_as_before(self):
+        self.judge([("git -C `pwd` push -u origin flok/x", 0)])
+
+    def test_dash_c_braced_variable_reset(self):
+        self.judge([("git -C ${REPO} reset --hard HEAD~1", 0),
+                    ("git -C ${REPO} push origin main", 2)])
+
+    def test_git_dir_with_a_variable(self):
+        self.judge([('git --git-dir="$D/.git" push -u origin flok/x', 0),
+                    ('git --git-dir="$D/.git" push origin main', 2),
+                    ('git --git-dir="$D/.git" push --force-with-lease origin flok/x', 2)])
+
+    def test_a_folder_cloned_in_the_same_line(self):
+        self.judge([("git clone ORIGIN sub && cd sub && git push -u origin flok/x", 0),
+                    ("git clone ORIGIN sub && cd sub && git push origin main", 2),
+                    ("git clone ORIGIN sub && cd sub && git push --force origin flok/x", 2),
+                    ("git clone ORIGIN sub && cd sub && git push origin HEAD:refs/flok/repro/x", 2)])
+
+    def test_a_real_folder_where_git_fails_is_still_blocked(self):
+        payload = {"tool_name": "Bash", "tool_input": {"command": "git -C %s push -u origin flok/x" % self.repo},
+                   "cwd": str(self.repo), "hook_event_name": "PreToolUse"}
+        env = environment(self.repo.parent)
+        env.pop("CLAUDE_PROJECT_DIR", None)
+        proc = subprocess.run([sys.executable, str(GUARD)], input=json.dumps(payload), capture_output=True,
+                              text=True, cwd=str(self.repo), env=env, timeout=30)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("bad config", proc.stderr)
+
+
+class EmptyGitFolderAbove(unittest.TestCase):
+    """An empty .git folder above a plain folder is no repository to git, so
+    it is none to flok either."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        (self.base / ".git").mkdir()
+        self.plain = self.base / "plain"
+        (self.plain / ".context" / "tasks" / TASK).mkdir(parents=True)
+        if subprocess.run(["git", "rev-parse"], cwd=str(self.plain), capture_output=True).returncode == 0:
+            self.skipTest("the temp folder is inside a git repository")
+
+    def test_the_shared_idea(self):
+        import repository
+        self.assertFalse(repository.in_repository(self.plain))
+        self.assertEqual(worktrees.toplevel(self.plain), (None, ""))
+        self.assertEqual(tasks.ignored_paths(self.plain, ["a.txt"]), [])
+
+    def test_a_real_repository_and_a_git_file_count(self):
+        import repository
+        repo = self.base / "repo"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        self.assertTrue(repository.in_repository(repo / "deeper"))
+        linked = self.base / "linked"
+        linked.mkdir()
+        (linked / ".git").write_text("gitdir: %s\n" % (repo / ".git"))
+        self.assertTrue(repository.in_repository(linked))
+
+    def test_repro_begin_goes_on_without_git(self):
+        proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "repro.py"), "begin",
+                               "--task-dir", ".context/tasks/" + TASK],
+                              cwd=str(self.plain), capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(json.loads(proc.stdout)["git"])
 
 
 if __name__ == "__main__":

@@ -90,6 +90,10 @@ class GitError(Exception):
     pass
 
 
+class SymbolicRef(GitError):
+    pass
+
+
 def disk_full(error, place=None):
     """With `place`, also if hardly anything is free there: git does not always
     say why it could not write."""
@@ -132,6 +136,27 @@ def git(cwd, *args, **options):
 
 def line(cwd, *args, **options):
     return os.fsdecode(git(cwd, *args, **options)).strip("\n")
+
+
+def flok_ref(top, ref, commit=None, check_only=False):
+    """Point a ref under refs/flok/ at `commit`, or delete it when `commit` is
+    None, or with `check_only` only make sure it may be. Never through a
+    symbolic ref: one there (a planted file holding "ref: refs/heads/main")
+    is refused, and --no-deref keeps git from following one that appears in
+    between."""
+    if not ref.startswith("refs/flok/"):
+        raise GitError("%s is not under refs/flok/; flok sets no other ref" % ref)
+    target = maybe(top, "symbolic-ref", "-q", ref)
+    if target:
+        raise SymbolicRef("%s is a symbolic ref to %s, and flok keeps only plain refs under refs/flok/. "
+                          "Nothing was changed. If you did not make it, look at how it got there, then "
+                          "remove it with: git symbolic-ref --delete %s" % (ref, target, ref))
+    if check_only:
+        return
+    if commit is None:
+        git(top, "update-ref", "--no-deref", "-d", ref)
+    else:
+        git(top, "update-ref", "--no-deref", ref, commit)
 
 
 def maybe(cwd, *args):
@@ -461,7 +486,7 @@ class Wave(object):
         """Keep a tree from being garbage collected, under refs/flok/."""
         commit = line(self.top, "commit-tree", tree, "-m", "flok snapshot: do not push",
                       *(["-p", parent] if parent else []))
-        git(self.top, "update-ref", self.refs + name, commit)
+        flok_ref(self.top, self.refs + name, commit)
         return commit
 
     def main_tree(self):
@@ -777,7 +802,7 @@ def prepare(wave, numbers, mode):
                                          "does not carry that. No coder was started. Run the tasks one at a time "
                                          "in the main tree." % (task.number, local))
     commit = wave.hold("main", base, maybe(wave.top, "rev-parse", "-q", "--verify", "HEAD") or None)
-    git(wave.top, "update-ref", wave.refs + "base", commit)
+    flok_ref(wave.top, wave.refs + "base", commit)
     step("snapshot")
     if mode == "worktrees":
         flagged = [f for f in hidden(wave) if any(
@@ -1464,7 +1489,7 @@ def remove(wave):
         for ref in line(wave.top, "for-each-ref", "--format=%(refname)", wave.refs).split():
             if left and ref == wave.refs + "main":
                 continue
-            git(wave.top, "update-ref", "-d", ref)
+            flok_ref(wave.top, ref)
     step("refs removed")
     if left:
         wave.save(phase="unresolved", tasks=[])

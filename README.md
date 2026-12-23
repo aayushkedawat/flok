@@ -211,9 +211,9 @@ Once it is, `agentkit pack approve` pins the pack's files (a changed file needs 
 
 - **No ship.** There is no `git push`, `git commit`, `git merge` or `gh`. The run stops before ship with `pending_approval` set to `04-review-log.md`, and shipping is done outside it.
 - **No network** and no MCP tools. Dependencies are installed before the run; the run cannot `npm install`.
-- **No Glob and no Grep tools.** Agents read with Read and look with the `ls`, `grep` and `rg` commands.
+- **No Glob and no Grep tools.** Agents read with Read and look with the `ls` and `grep` commands; `rg` is left out, since some of its options start programs.
 - **No feature waves.** `worktrees.py` is not in the manifest, so feature tasks, which build in worktrees, do not run under the guard.
-- The scripts are allowed as `python3 */scripts/<name>.py *` and `python3 */hooks/events.py *`. agentkit is to bind that pattern to the pack's own copy of each script, so a `scripts/` folder elsewhere does not match.
+- The scripts are allowed as `python3 ${pack}/scripts/<name>.py *` and `python3 ${pack}/hooks/events.py *`. The guard fills in `${pack}` with the pack's own folder, with or without quotes around the path, so a script of the same name in your repo never matches.
 - Only the node stack's commands (`npm test`, `npm run build`, `npm run lint`, `npx jest`, `npx tsc`) are in the manifest so far.
 
 ### Gate events

@@ -36,16 +36,22 @@ Since milestone F4, while a task is active it also blocks:
     .context/active-task.txt and .context/config.json; inline interpreter
     code (python -c, node -e, a heredoc fed to one, ...) that names any of
     them or the locked test; and git commands on refs/flok/ or update-ref;
-  - scripts/repro.py run by a subagent, however its name is spelled in the
-    command: only the orchestrator runs it;
+  - flok's own scripts/repro.py run by a specialist in a fix task: as a
+    script (its path resolved and letter case folded, from any folder), as
+    `-m repro`, or from inline interpreter code that names repro (runpy,
+    import). Only the orchestrator runs it. Reading it, testing it and
+    naming it in text are allowed, and so is everything in a feature task;
+  - .context/ or .flok/ moved or removed as a whole (rm, rmdir, mv of the
+    folder or of a folder above it) and git clean without -n, by anyone;
   - an MCP tool of a Jira or Atlassian server that is not one of the known
     reads (JIRA_READ_TOOLS: Atlassian's remote server and mcp-atlassian):
     flok never writes, comments or transitions;
   - a write into .context/tasks/, by Write, Edit or a shell redirect or tee,
     of text that holds a secret (key, token, private key, password) or an
-    email address, and for the bug intake 00-bug.md also other personal
-    data (phone, card, PAN or Aadhaar number). The patterns are
-    scripts/security_patterns.json.
+    email address (a git remote such as git@host:org/repo.git or
+    ssh://git@host/... is not one), and for the bug intake 00-bug.md also
+    other personal data (phone, card, PAN or Aadhaar number). The patterns
+    are scripts/security_patterns.json.
 The guard sees the words of a command, not what a program does. A script
 written to a file and then run is not seen: scripts/repro.py verify checks the
 test against its snapshot commit and the anchor the orchestrator noted, which
@@ -124,6 +130,12 @@ JIRA_READ_TOOLS = frozenset((
 ))
 INTERPRETERS = re.compile(r"^(python[0-9.]*|pypy[0-9.]*|node|nodejs|perl|ruby|php|deno|bun|osascript|lua|tclsh)$")
 CODE_FLAGS = ("-c", "-e", "-E", "-p", "-r", "--eval", "--print", "eval")
+# flok's own repro.py, the one only the orchestrator runs.
+OWN_REPRO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "repro.py")
+# Python options that take the next word as their value.
+PYTHON_VALUE_FLAGS = ("-W", "-X", "-Q", "--check-hash-based-pycs")
+# Folders that may not be moved or removed as a whole.
+WHOLE = (".context", ".flok")
 
 
 class Block(Exception):
@@ -664,10 +676,11 @@ class Locks(object):
 
     def __init__(self, task=None, subagent=False):
         self.files, self.protected, self.dirs, self.markers = {}, {}, [], []
-        self.subagent, self.fix = subagent, False
+        self.subagent, self.fix, self.folder = subagent, False, None
         if task is None:
             return
         folder, task_dir = task
+        self.folder = folder
         record = os.path.join(task_dir, "repro.json")
         self.fix = any(os.path.exists(os.path.join(task_dir, name)) for name in ("00-bug.md", "repro.json", "repro"))
         test = None
@@ -729,11 +742,7 @@ def check_inline_code(words, bodies, locks, shown):
         return
     if not INTERPRETERS.match(os.path.basename(words[0])):
         return
-    code = list(bodies)
-    for i, word in enumerate(words[1:-1], start=1):
-        if word in CODE_FLAGS or re.match(r"^-[A-Za-z]*[ceEp]$", word):
-            code.append(words[i + 1])
-    for text in code:
+    for text in code_of(words, bodies):
         low = text.lower()
         for marker in locks.markers:
             if marker in low:
@@ -775,6 +784,95 @@ def check_locked(words, writes, directory, locks, shown):
         locks.block(shown, named[0][0], named[0][1])
 
 
+def code_of(words, bodies):
+    """The inline code of an interpreter command: -c/-e values and heredoc bodies."""
+    code = list(bodies)
+    for i, word in enumerate(words[1:-1], start=1):
+        if word in CODE_FLAGS or re.match(r"^-[A-Za-z]*[ceEp]$", word):
+            code.append(words[i + 1])
+        elif re.match(r"^-[A-Za-z]*c.+", word) and not word.startswith("--"):
+            code.append(word[word.index("c") + 1:])
+    return code
+
+
+def runs_own_repro(words, bodies, directory):
+    """How a command runs flok's own scripts/repro.py, or None."""
+    own = fold(os.path.realpath(OWN_REPRO))
+    if "$" not in words[0] and fold(resolve(words[0], directory)) == own:
+        return "runs it as a program"
+    if not INTERPRETERS.match(os.path.basename(words[0])):
+        return None
+    args = words[1:]
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "-m" or (arg.startswith("-m") and not arg.startswith("--")):
+            module = arg[2:] or (args[i + 1] if i + 1 < len(args) else "")
+            if module.split(".")[-1].lower() == "repro":
+                return "runs it as the module %s" % module
+            return None
+        if arg in CODE_FLAGS or re.match(r"^-[A-Za-z]*[ceEp]", arg):
+            break
+        if arg in PYTHON_VALUE_FLAGS:
+            i += 2
+            continue
+        if arg.startswith("-"):
+            i += 1
+            continue
+        if "$" not in arg and fold(resolve(arg, directory)) == own:
+            return "runs it as a script"
+        break
+    for text in code_of(words, bodies):
+        if re.search(r"\brepro\b", text, re.IGNORECASE):
+            return "runs code that names repro"
+    return None
+
+
+def check_own_repro(words, bodies, directory, locks, shown):
+    """Only the orchestrator runs flok's own repro.py, in a fix task."""
+    if not (locks.subagent and locks.fix):
+        return
+    how = runs_own_repro(words, bodies, directory)
+    if how:
+        raise Block(
+            "`%s` %s: flok's scripts/repro.py, run from a specialist in a fix task. Only the /flok "
+            "orchestrator runs it: the reproduction has to be its own run, not a specialist's. Reading or "
+            "testing it is fine." % (shown, how))
+
+
+def check_whole(words, directory, locks, shown):
+    """Block moving or removing .context/ or .flok/ as a whole, and git clean."""
+    if not locks.folder or not words:
+        return
+    name = os.path.basename(words[0])
+    if name == "git":
+        rest = list(words[1:])
+        while rest and rest[0].startswith("-"):
+            rest = rest[2:] if rest[0] in ("-C", "-c", "--git-dir", "--work-tree") else rest[1:]
+        if rest and rest[0] == "clean" and not any(
+                a == "--dry-run" or (a.startswith("-") and not a.startswith("--") and "n" in a[1:])
+                for a in rest[1:]):
+            raise Block(
+                "`%s` deletes untracked and ignored files, flok's .context/ and .flok/ among them. Delete "
+                "the files you mean by name, or run git clean -n to see what it would delete." % shown)
+        return
+    if name not in ("rm", "rmdir", "mv", "unlink"):
+        return
+    paths = [a for a in words[1:] if not a.startswith("-") or a == "-"]
+    if name == "mv" and len(paths) > 1:
+        paths = paths[:-1]
+    for path in paths:
+        if "$" in path or "`" in path:
+            continue
+        target = fold(resolve(path.rstrip("/") or "/", directory))
+        for keep in WHOLE:
+            kept = fold(os.path.realpath(os.path.join(locks.folder, keep)))
+            if kept == target or kept.startswith(target.rstrip(os.sep) + os.sep):
+                raise Block(
+                    "`%s` would move or remove %s as a whole (%s). flok keeps its tasks and profile there "
+                    "while a task is active: change the files in it by name instead." % (shown, keep + "/", path))
+
+
 def check_task_text(words, bodies, writes, directory, tasks_dir, shown):
     """Block a shell write into the task files of text with a secret or an
     email address (or, into 00-bug.md, other personal data)."""
@@ -797,7 +895,6 @@ def check_task_text(words, bodies, writes, directory, tasks_dir, shown):
 
 def check_command(text, directory, roots, depth=0, locks=None, tasks_dir=None):
     locks = locks or Locks()
-    subagent = locks.subagent
     for words, bodies, writes in split_commands(text):
         words = strip_prefix(words)
         shown = " ".join(words) or text.strip()
@@ -808,11 +905,8 @@ def check_command(text, directory, roots, depth=0, locks=None, tasks_dir=None):
         if not words:
             continue
         check_inline_code(words, bodies, locks, shown)
-        if subagent and any("repro.py" in w.lower() for w in list(words) + list(bodies)):
-            raise Block(
-                "`%s` runs scripts/repro.py from a specialist. Only the /flok orchestrator runs it: the "
-                "reproduction has to be its own run, not a specialist's." % shown
-            )
+        check_own_repro(words, bodies, directory, locks, shown)
+        check_whole(words, directory, locks, shown)
         name = os.path.basename(words[0])
         if name == "cd":
             # Later commands in the same line run from the new folder.
@@ -881,12 +975,23 @@ def sensitive(text, personal):
     for rule in rules:
         try:
             for found in re.finditer(rule["pattern"], text):
+                if rule.get("id") == "email" and remote(text, found):
+                    continue
                 if rule.get("check") == "luhn" and not luhn(re.sub(r"\D", "", found.group(0))):
                     continue
                 return "%s (%s)" % (rule.get("message", "a secret").rstrip(".").lower(), rule.get("id"))
         except (KeyError, re.error):
             continue
     return None
+
+
+def remote(text, found):
+    """True if an email-shaped match is the user part of a git remote:
+    ssh://git@host/..., git+ssh://git@host/..., or git@host:org/repo."""
+    before, after = text[:found.start()], text[found.end():]
+    if re.search(r"[A-Za-z][A-Za-z0-9+.-]*://$", before):
+        return True
+    return bool(re.match(r":[^\s:/][^\s]*", after))
 
 
 def check_mcp(tool):

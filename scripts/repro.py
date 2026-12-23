@@ -1053,7 +1053,10 @@ def main(argv):
     try:
         if not task_dir.is_dir():
             raise Stop(CANNOT, "no task folder at %s" % task_dir)
-        result, code = COMMANDS[args.command](Task(project, task_dir), args)
+        task = Task(project, task_dir)
+        if task.top is not None and args.command != "status":  # before anything changes
+            worktrees.flok_refs_safe(task.top, task.refs)
+        result, code = COMMANDS[args.command](task, args)
     except Stop as error:
         print("flok repro: %s" % error, file=sys.stderr)
         return error.code

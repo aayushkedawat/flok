@@ -46,7 +46,7 @@ A BLOCKER or MAJOR stops the ship stage, as the Reviewer's do. Do not lower a se
 
 ## What to return
 
-Return exactly this block, filled in, and nothing after it (the orchestrator appends it to the log as it is). Use the date you are given, the round number you are given and the scan file you were given:
+Return exactly this block, filled in, and nothing after it (the orchestrator appends it to the log as it is). It holds these parts and nothing else: no other heading, no prose, no list, no second verdict. Every finding, of any severity, is a row of the findings table; `review_gate.py` refuses a round with any other line in it, or with BLOCKER or MAJOR written anywhere outside the table. Use the date you are given, the round number you are given and the scan file you were given:
 
 ```
 ## <date> — Round <n> — Security

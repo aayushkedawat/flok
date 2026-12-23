@@ -44,7 +44,7 @@ Use `Bash` (read-only commands like `git diff`, `git log`, linters) and `Grep`/`
    | MAJOR | src/orders/orders.service.ts | 38 | The loop stops one item early | Loop to items.length | open |
    ```
 
-   `scripts/review_gate.py` reads this table: keep the header exactly as it is, one finding per row, one line number per row. Do not write a Security round: the security specialist's round is added by the orchestrator.
+   `scripts/review_gate.py` reads this table: keep the header exactly as it is, one finding per row, one line number per row. The round holds the heading, the verdict line and the table (or "No findings.") and nothing else: no summary, no other heading, no list. The gate refuses a round with any other line, or with BLOCKER or MAJOR written outside the table. Say anything else in your report to the orchestrator, not in the log. Do not write a Security round: the security specialist's round is added by the orchestrator.
 
 ## What not to do
 

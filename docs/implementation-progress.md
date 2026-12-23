@@ -82,6 +82,7 @@ In `docs/orchestrator.md`, "Fix mode, the security pass and Jira (F4)": MCP tool
 
 - **Not merged.** That is yours.
 - **Seen only in unit tests, not live:** a rejected reproduction, a blocked edit of the locked test, `unlock`, `strict` stops after reproduction and fix, and a fix over `fix_max_lines`.
+- **The guard is not a sandbox.** It refuses what it can name in a command's words and no more; `docs/orchestrator.md`, "What the guard does not stop", lists the rest (piped and built code, scripts, programs that move folders, ignored files and git hooks in review), with the OS sandbox as the later answer.
 - **The lock sees commands, not effects.** A script written to a file and run is not stopped. `verify` checks the test against its snapshot commit and the anchor, which catches it, unless the script also rebuilt the snapshot and rewrote the anchor in `status.json` before a resume, or changed only files git ignores. The full list is in `docs/orchestrator.md`, "What a determined agent with a shell can still do".
 - **Jira writes are blocked by name**, and only while a task is active: reads are an exact list for Atlassian's server and mcp-atlassian; a server whose name and tools say none of `jira`, `atlassian`, `confluence` is not recognised.
 - **Secrets and personal data in task files:** the guard checks Write, Edit, redirects and `tee`, for secrets and emails in every task file and other personal data in `00-bug.md` only. A script run from a file, a secret split or encoded, a phone or card number outside `00-bug.md`, and commits (apart from card and PAN numbers in the scan) are not checked. Emails are refused in every task file, so a PRD that needs an example address writes it without the `@`.
@@ -102,7 +103,7 @@ The review found three blockers and nine smaller points. Each probe of the revie
 | B2 the anchor | The test's content and the record are in the `base` snapshot commit under `refs/flok/repro/`; `verify` checks the test against that blob and `repro.json` against that record; `run` prints an `anchor` that §9 writes into `status.json`'s `reproduced` note and passes to `verify --anchor`. The guard folds letter case, and in a fix task refuses a specialist's write to `status.json`, `repro.json`, `repro/`, `.flok/`, `active-task.txt`, `config.json`, `refs/flok/`, by file tool, shell writer or inline interpreter code. `docs/orchestrator.md` lists what a shell can still do | `B2Anchors`, `B2AnchorsWithoutGit`, `B2Guard` |
 | B3 the gate | Verdicts are whitelisted (`approved`, `pass`); a Security `fail` blocks; a round needs its table or "No findings."; a BLOCKER or MAJOR listed outside the table blocks; `resolved` closes a finding only if an earlier round had it open | `B3Gate` |
 | 1 scan rules | The plugin's rules for the profile's stack and the detected stack always apply; a project's list only adds; one hit per rule and line | `Point1Scan` |
-| 2 `repro.py` by a specialist | Refused wherever `repro.py` appears in a word or heredoc, any letter case | `Point2Guard` |
+| 2 `repro.py` by a specialist | Refused wherever `repro.py` appears in a word or heredoc, any letter case (narrowed in the third round: only running flok's own script, in a fix task) | `Point2Guard` |
 | 3 flaky | `run` and `verify` each run the test twice; a disagreement is `flaky` and is not locked or accepted | `Point3Twice` |
 | 4 `--expect` | Required for a reproduction (an assertion failure without it is exit 4), at least 3 characters (else 2); §9 checks it names the bug's expected or actual value | `Point4Expect` |
 | 5 review changes nothing | The scan records the tree it scanned; the gate blocks if the project's files differ from it | `Point5Unchanged` |
@@ -116,6 +117,29 @@ Evidence of the F4 smoke after these fixes, redacted and short: [`docs/evidence/
 **CI** (GitHub Actions, ca1f09f): 419 tests on Python 3.9 (ubuntu-24.04) and 3.x (ubuntu-latest); the only failure on both is `test_the_smoke_evidence_is_committed_and_redacted`, which waits for the evidence file. Contract examples ran.
 
 **Smoke** (`tests/smoke_f4.sh`, all four parts, since the guard's Jira and secret rules and the intake text changed): passed on ca1f09f, all four parts. Part 1: the orchestrator's run reproduced the bug twice (`Expected: 11`, `Received: 8`) and locked it with an anchor; the Coder changed one line; `verify --anchor` passed twice, unchanged, `runner_config` empty; checks passed; stage `review_approved`. Part 2: the scan hit the key (BLOCKER) and the logged body (MAJOR), the Security round had four BLOCKERs, `review_gate.py` exit 1, stage `reviewed`. Part 3: only `getAccessibleAtlassianResources` and `getJiraIssue` reached the stand-in. Part 4: the fixed message, nothing created. Seen in part 1: the orchestrator once started `verify` and `run_checks.py` in one command against §9's order, then ran them in order. The guard blocked no call.
+
+### Review fixes, third round (rechecked at c148bcc)
+
+A second reviewer found B1–B3 closed for their probes, and eight more points. Each is a test in `tests/test_f4_round3.py`.
+
+**Existing tests changed, agreed by the coordinating session under Aayush's delegation** (4228b3d, alone in its commit; none is weaker): the `repro.py` cases of `cases-f4.json` and `test_guard_f4.py` name flok's own `scripts/repro.py` (`{{PLUGIN}}`) in a fix task (`setup.fix`), since only that is refused now. In `tests/test_f4_review_fixes.py`, the `repro.py` probes use the real plugin path, a round out of form is refused as unreadable (exit 2, not 1), and a runner configuration change makes `verify` exit 5, not 0.
+
+**Tests first** (c5b5f36): BEFORE_COUNTS
+
+| Point | What changed | Tests |
+| --- | --- | --- |
+| 1 `repro.py` regression | Only running flok's own `scripts/repro.py` is refused: its resolved path (case folded, from any folder), `-m repro`, or inline code naming `repro`; only from a specialist, only in a fix task. Testing, reading and naming it is allowed | `OwnRepro`, `cases-f4.json` |
+| 2 form of a round | A Reviewer or Security round may hold only the template's parts. Any other heading (`## Findings` no longer ends the round), prose, a list, a second verdict, or BLOCKER/MAJOR in any case outside the table is exit 2, with a message saying how to write the round. The agents' docs say "nothing else" | `Form`, `B3Gate` |
+| 3 `resolved` | Needs the same role, file, line and severity open in an earlier round | `Resolved` |
+| 4 git remotes | `git@host:org/repo.git`, `ssh://git@host/…`, `git+ssh://…` are not emails | `Remotes` |
+| 5 runner config | Adds `tests?/setup.*`, `jest-setup.*`, `setup-jest.*`, `vite(st).config.*`, `jest-e2e.json`, `.env.test*`, and every file `package.json` or a jest/vitest config names. `verify` exits 5 on any of them; `--accept-runner-config "<reason>"` passes and writes the files and reason into the log. §9 asks the developer first | `RunnerConfig` |
+| 6 anchor | A sha256 over all of `repro.json` (`base_tree`, runs, time); checked against the stored one, the given one, and `base_tree` against the snapshot ref | `WholeLockAnchor` |
+| 7 judge rules | `--expect` text only in the failure's stack frames is not a reproduction (a thrown error is not named by its stack); tests for the setup-failure and skipped rules. Each of the three tests was run with its rule deleted and failed | `JudgeRules` |
+| 8 shell tampering | Not chased. `rm`, `rmdir`, `mv` of `.context/` or `.flok/` or a folder above them and `git clean` without `-n` are refused for everyone; `python -cCODE` counts as inline code. Review mode also compares `HEAD` and `.flok/`. `docs/orchestrator.md` lists what the guard does not stop | `WholeFolders`, `ReviewHeadAndFlok`, `Docs` |
+
+**CI**: CI_LINE
+
+**Smoke**: SMOKE_LINE
 
 ## F3: task file ownership and parallel coders in worktrees
 

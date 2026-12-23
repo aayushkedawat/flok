@@ -995,12 +995,13 @@ def sensitive(text, personal):
 
 def remote(text, found):
     """True if an email-shaped match is the user part of a git remote:
-    ssh://git@host/..., git+ssh://git@host/..., or git@host:org/repo. Only
+    ssh://, git+ssh://, git+https:// or git://git@host/..., or
+    git@host:org/repo. Only
     the user git: jane@corp.com:thanks is an email."""
     if not found.group(0).startswith("git@"):
         return False
     before, after = text[:found.start()], text[found.end():]
-    if re.search(r"(^|[^A-Za-z0-9+.-])(git\+)?ssh://$", before):
+    if re.search(r"(^|[^A-Za-z0-9+.-])(ssh|git\+ssh|git\+https?|git)://$", before):
         return True
     return bool(re.match(r":[^\s:/][^\s]*", after))
 

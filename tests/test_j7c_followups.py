@@ -177,10 +177,18 @@ class SymbolicWaveRefs(test_worktrees.Base):
 class OneWayToARef(unittest.TestCase):
     def test_every_update_ref_goes_through_the_helper(self):
         helper = (ROOT / "scripts" / "worktrees.py").read_text(encoding="utf-8")
-        start = helper.index("def flok_ref(")
-        body = helper[start:helper.index("\ndef ", start + 1)]
+
+        def function(name):
+            start = helper.index("def %s(" % name)
+            return helper[start:helper.index("\ndef ", start + 1)]
+
+        body = function("flok_ref")
         self.assertIn('"--no-deref"', body)
-        self.assertIn('"symbolic-ref"', body)
+        self.assertIn("ref_problem(top, ref)", body)
+        problem = function("ref_problem")
+        self.assertIn('"symbolic-ref"', problem)
+        self.assertIn("linked_part(top, ref)", problem)
+        self.assertIn("os.path.islink", function("linked_part"))
         # hooks/guard.py names update-ref only to judge an agent's command; it runs no git that writes.
         files = sorted((ROOT / "scripts").glob("*.py")) + [f for f in sorted((ROOT / "hooks").glob("*.py"))
                                                          if f.name != "guard.py"]

@@ -10,8 +10,10 @@ Reads the latest Reviewer round and the latest Security round of
 written by security_scan.py). It passes only if:
 
   - both rounds are there, with the same round number, each once, and the
-    Security round is the last round of any kind in the log (a block that
-    brings its own Reviewer heading is refused);
+    Security round is the last round of any kind in the log, directly after
+    the Reviewer round (a block that brings its own Reviewer heading is
+    refused). Only the template's heading `## <date> — Round <n> — <Role>`
+    starts a round;
   - each of the two rounds holds only the template's parts (see FORM below):
     anything else, a second verdict, a heading of its own, prose, or the words
     BLOCKER or MAJOR outside the findings table, makes the round unreadable
@@ -23,7 +25,8 @@ written by security_scan.py). It passes only if:
     exactly "pass";
   - no finding in either round is an open BLOCKER or MAJOR. `resolved` closes
     a finding only if an earlier round of the same role had it open at the
-    same file, line and severity;
+    same file, line and severity. A row marking the other role's finding
+    resolved makes the round out of form (exit 2: drop that row);
   - every scan hit is answered in the Security round: by a finding at the same
     file and line, of at least the hit's severity, or by a row in the
     dismissed table with a written reason.
@@ -62,10 +65,10 @@ SEVERITIES = ("BLOCKER", "MAJOR", "MINOR", "NIT")
 FINDINGS = ["Severity", "File", "Line", "Finding", "Fix", "Status"]
 DISMISSED = ["Hit", "File:Line", "Dismissed because"]
 CLOSED = ("resolved", "fixed")
-HEADING = re.compile(r"^##\s+.*\bRound\s+(\d+)\b.*?\b(Reviewer|Security)\s*$")
-# Any other round's heading (Tester, ...): it ends a round. Any other line
-# starting with # stays inside the round it is in, where the form refuses it.
-OTHER_ROUND = re.compile(r"^##\s+.*\bRound\s+(\d+)\b")
+# Only the template's own round heading starts a round: `## <date> — Round <n>
+# — Tester|Reviewer|Security`. Any other line starting with # (`## Round 1
+# findings` too) stays inside the round it is in, where the form refuses it.
+TEMPLATE_HEADING = re.compile(r"^##\s+\S+\s+[—–-]\s+Round\s+(\d+)\s+[—–-]\s+(Tester|Reviewer|Security)\s*$")
 SEVERITY_WORD = re.compile(r"\b(blocker|major)s?\b", re.IGNORECASE)
 COMMENT = re.compile(r"^<!--.*-->$")
 DISMISSED_HEADING = "### Scan hits dismissed"
@@ -82,17 +85,14 @@ def cells(line):
 
 def sections(text):
     """[(kind, round, lines)] of every round, in order. kind is Reviewer,
-    Security or Other. Only a round heading ends a round: any other heading
-    stays in the round's lines, for form() to refuse."""
+    Security or Other (Tester). Only a template round heading ends a round:
+    any other heading stays in the round's lines, for form() to refuse."""
     found, current = [], None
     for line in text.splitlines():
-        match = HEADING.match(line.strip()) if line.startswith("##") else None
-        other = OTHER_ROUND.match(line.strip()) if line.startswith("##") and not match else None
+        match = TEMPLATE_HEADING.match(line.strip()) if line.startswith("## ") else None
         if match:
-            current = (match.group(2), int(match.group(1)), [])
-            found.append(current)
-        elif other:
-            current = ("Other", int(other.group(1)), [])
+            kind = match.group(2) if match.group(2) in ("Reviewer", "Security") else "Other"
+            current = (kind, int(match.group(1)), [])
             found.append(current)
         elif current:
             current[2].append(line)
@@ -327,6 +327,10 @@ def gate(task_dir):
         if rounds[-1] is not security[-1]:
             problems.append("a %s round comes after the latest Security round (Round %d): the Security "
                             "round is appended last" % (rounds[-1][0].replace("Other", "later"), security[-1][1]))
+        elif len(rounds) < 2 or rounds[-2] is not reviewer[-1]:
+            problems.append("the latest Security round (Round %d) does not follow the latest Reviewer round "
+                            "directly: a %s round is between them" % (security[-1][1],
+                                                                     rounds[-2][0].replace("Other", "Tester")))
 
     unreadable = []
     for found in (reviewer, security):
@@ -336,6 +340,25 @@ def gate(task_dir):
             if wrong:
                 unreadable.append("%s Round %d is not in the form the gate reads: %s. %s"
                                   % (kind, number, "; ".join(wrong), how(kind)))
+    # A Reviewer row marking a Security finding resolved: the Reviewer does not
+    # judge Security's findings, so the row is dropped, not sent to the Coder.
+    for found, other in ((reviewer, "Security"),):
+        if found:
+            kind, number, lines = found[-1]
+            try:
+                rows, _ = tables(kind, number, lines)
+            except Stop:
+                continue
+            index = rounds.index(found[-1])
+            for row in rows:
+                if row["status"].lower() not in CLOSED or closed(kind, row, opened_before(rounds, index)):
+                    continue
+                if (other,) + key(kind, row)[1:] in opened_before(rounds, index):
+                    unreadable.append(
+                        "%s Round %d marks the %s finding %s %s at %s as %s. A round lists only its own role's "
+                        "findings: drop that row (the %s round says whether its finding is resolved)"
+                        % (kind, number, other, row["severity"], row["finding"], where(row), row["status"],
+                           other))
     if unreadable:
         raise Stop(" | ".join(unreadable))
 

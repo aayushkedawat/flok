@@ -116,7 +116,12 @@ FRAME = re.compile(r"^\s*(at\s+\S|File \".*\", line \d+|#\d+\s|\S+\.py:\d+:\s|\S
 # reporter and resolver keys.
 TEST_SCRIPT = re.compile(r"^(pre|post)?test(:(?!cov).*)?$")
 CONFIG_KEY = re.compile(r"^(\w*setup\w*|\w*Setup\w*|\w*[Tt]eardown\w*|\w*[Cc]onfig(File)?|transform\w*|"
-                        r"\w*[Ee]nvironment|reporters?|\w*[Rr]esolver)$")
+                        r"\w*[Ee]nvironment|reporters?|\w*[Rr]esolver|preset|moduleNameMapper|testRunner|"
+                        r"projects|snapshotSerializers|alias)$")
+# Programs that run package.json scripts by name: npm run, yarn, pnpm, and
+# npm-run-all's run-s and run-p.
+RUN_ALL = ("run-s", "run-p", "npm-run-all")
+SHELL_OPERATOR = re.compile(r"&&|\|\||[;|&()]")
 CONFIG_FILE_KEY = re.compile(r"(?:^|[{,\s])['\"]?([A-Za-z_]\w*)['\"]?\s*:(?!:)")
 EXTENSION = re.compile(r"\.(?:[cm]?[jt]sx?|json|ya?ml|env|cfg|ini|toml)$")
 
@@ -486,17 +491,9 @@ def named_by_config(project):
             if name in seen or not isinstance(scripts.get(name), str):
                 continue
             seen.add(name)
-            words = shlex.split(scripts[name], posix=True) if scripts[name].count('"') % 2 == 0 else \
-                scripts[name].split()
-            for i, word in enumerate(words):
-                if word in ("npm", "yarn", "pnpm") and i + 1 < len(words):
-                    rest = words[i + 1:]
-                    if rest[0] in ("run", "run-script") and len(rest) > 1:
-                        wanted.append(rest[1])
-                    elif rest[0] in ("test", "t"):
-                        wanted.append("test")
-                    elif word != "npm" and not rest[0].startswith("-"):
-                        wanted.append(rest[0])
+            for called in called_scripts(scripts[name]):
+                wanted += [called, "pre" + called, "post" + called]
+            for word in script_words(scripts[name]):
                 value = word.split("=", 1)[1] if word.startswith("-") and "=" in word else word
                 if not value.startswith("-") and ("/" in value or EXTENSION.search(value)):
                     path = config_file(project, project, value)
@@ -523,16 +520,80 @@ def named_by_config(project):
         if match.group(1) == "jest":
             root = re.search(r"\brootDir\s*:\s*['\"`]([^'\"`]+)['\"`]", text)
             base = project / (root.group(1) if root else ".")
-        keys = list(CONFIG_FILE_KEY.finditer(text))
-        for n, key in enumerate(keys):
+        for key in CONFIG_FILE_KEY.finditer(text):
             if not CONFIG_KEY.match(key.group(1)):
                 continue
-            segment = text[key.end():keys[n + 1].start() if n + 1 < len(keys) else len(text)]
+            segment = value_at(text, key.end())
             for quoted in re.findall(r"['\"`]([^'\"`\s]+)['\"`]", segment):
                 path = config_file(project, base, quoted)
                 if path:
                     found.add(path)
     return found
+
+
+def script_words(command):
+    """A package.json script's words, its shell operators set apart. An
+    unmatched quote falls back to a plain split: never a crash."""
+    command = SHELL_OPERATOR.sub(lambda m: " %s " % m.group(0), command)
+    try:
+        return shlex.split(command, posix=True)
+    except ValueError:
+        return command.split()
+
+
+def called_scripts(command):
+    """The package.json scripts a script runs: npm run [flags] x, yarn [run]
+    x, pnpm [run] x, run-s/run-p/npm-run-all x y, npm test."""
+    words, found = script_words(command), []
+    for i, word in enumerate(words):
+        rest = words[i + 1:]
+        if word in RUN_ALL:
+            for item in rest:
+                if SHELL_OPERATOR.fullmatch(item):
+                    break
+                if not item.startswith("-"):
+                    found.append(item)
+            continue
+        if word not in ("npm", "yarn", "pnpm"):
+            continue
+        rest = [w for w in rest if not w.startswith("-")]
+        if not rest or SHELL_OPERATOR.fullmatch(rest[0]):
+            continue
+        if rest[0] in ("run", "run-script"):
+            if len(rest) > 1 and not SHELL_OPERATOR.fullmatch(rest[1]):
+                found.append(rest[1])
+        elif rest[0] in ("test", "t"):
+            found.append("test")
+        elif word != "npm":
+            found.append(rest[0])
+    return found
+
+
+def value_at(text, start):
+    """The text of the value that begins at `start` in a JS config, up to the
+    comma or closing bracket that ends it at its own depth. Strings and
+    nested brackets are kept whole."""
+    depth, i, quote = 0, start, None
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in "'\"`":
+            quote = ch
+        elif ch in "{[(":
+            depth += 1
+        elif ch in "}])":
+            if depth == 0:
+                break
+            depth -= 1
+        elif ch == "," and depth == 0:
+            break
+        i += 1
+    return text[start:i]
 
 
 def strings(value):

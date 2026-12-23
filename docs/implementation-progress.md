@@ -2,7 +2,7 @@
 
 ## F4: security reviewer, fix mode, Jira read via MCP
 
-Status: **COMPLETED** on branch `flok-f4`, 22 Dec 2026, not merged. Spec: `docs/milestones/F4.md`. GitHub CI: see "CI steps, run locally".
+Status: **MERGED** into `main` as PR #5 (2bd6d40), 23 Dec 2026, approved by Aayush. Built on branch `flok-f4`. Follow-ups on branch `f4-followups` (below). Spec: `docs/milestones/F4.md`. GitHub CI: see "CI steps, run locally".
 
 ### Done when
 
@@ -80,7 +80,7 @@ In `docs/orchestrator.md`, "Fix mode, the security pass and Jira (F4)": MCP tool
 
 ### Not done, and limits
 
-- **Not merged.** That is yours.
+- **Merged** as PR #5; the follow-ups below are their own PR.
 - **Seen only in unit tests, not live:** a rejected reproduction, a blocked edit of the locked test, `unlock`, `strict` stops after reproduction and fix, and a fix over `fix_max_lines`.
 - **The guard is not a sandbox.** It refuses what it can name in a command's words and no more; `docs/orchestrator.md`, "What the guard does not stop", lists the rest (piped and built code, scripts, programs that move folders, ignored files and git hooks in review), with the OS sandbox as the later answer.
 - **The lock sees commands, not effects.** A script written to a file and run is not stopped. `verify` checks the test against its snapshot commit and the anchor, which catches it, unless the script also rebuilt the snapshot and rewrote the anchor in `status.json` before a resume, or changed only files git ignores. The full list is in `docs/orchestrator.md`, "What a determined agent with a shell can still do".
@@ -156,6 +156,22 @@ Points 1, 3, 4, 6, 7 and 8 of the third round were found fixed; five small fixes
 **Smoke**: not run. None of this changes the accepted form of a normal round: the agents write the template heading, and every heading in the last smoke's logs and in the tests has that form.
 
 **CI** (GitHub Actions, 0e78d7b, the last code change): 482 tests on Python 3.9 (ubuntu-24.04) and 3.x (ubuntu-latest), OK, one skip (the F3 letter-case test, by design on Linux).
+
+### Follow-ups after the merge (branch `f4-followups`)
+
+Gaps in `runner_config` and the email exception that were caught by the wider matching before ce78242 and not since. Tests first in `tests/test_f4_followups.py` (141fc01). Against main at 2bd6d40 they gave 20 failures and 1 error (the crash), all on the side that should be caught; the other-side tests passed there and still do. No existing test changed.
+
+| Point | What changed | Tests |
+| --- | --- | --- |
+| 1 missed keys | `preset`, `moduleNameMapper`, `testRunner`, `projects`, `snapshotSerializers` and vitest's `alias` count, in `package.json`'s `jest` and in config files | `MissedKeys` |
+| 2 called scripts | `npm run -s x` (flags skipped), `run-s`, `run-p`, `npm-run-all`, `npm run x&&jest` (shell operators split off), and the `pre`/`post` scripts of every called script | `CalledScripts` |
+| 3 nested values | In a config file a key's value is read to its end at its own bracket depth, so `transform: {ts: './x.js'}` and a reporter after `['jest-junit', {…}]` count | `NestedValues` |
+| 4 unmatched quote | A test script that `shlex` cannot split is split on blanks instead: no crash | `Apostrophe` |
+| 5 `git+https` | `git+https://git@host/…`, `git+http://` and `git://` are git remotes, still only for the user `git` | `GitHttpsRemote` |
+
+The other side stays tested: `start`, `dev`, `lint`, `build`, coverage and entry paths, and scripts no test script calls, do not count (`MissedKeys`, `CalledScripts`, `NestedValues`, and `ConfigKeys` in `tests/test_f4_round4.py`). Smoke: not run; nothing here changes `commands/flok.md` or the form of a round.
+
+**CI**: FOLLOWUP_CI
 
 ## F3: task file ownership and parallel coders in worktrees
 

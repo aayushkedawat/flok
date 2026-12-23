@@ -38,8 +38,9 @@ Since milestone F4, while a task is active it also blocks:
     them or the locked test; and git commands on refs/flok/ or update-ref;
   - flok's own scripts/repro.py run by a specialist in a fix task: as a
     script (its path resolved and letter case folded, from any folder), as
-    `-m repro`, or from inline interpreter code that names repro (runpy,
-    import). Only the orchestrator runs it. Reading it, testing it and
+    `-m repro`, or from inline interpreter code that names that script's
+    path or loads the module repro (runpy, import). The word repro alone
+    is not refused. Only the orchestrator runs it. Reading it, testing it and
     naming it in text are allowed, and so is everything in a feature task;
   - .context/ or .flok/ moved or removed as a whole (rm, rmdir, mv of the
     folder or of a folder above it) and git clean without -n, by anyone;
@@ -48,8 +49,8 @@ Since milestone F4, while a task is active it also blocks:
     flok never writes, comments or transitions;
   - a write into .context/tasks/, by Write, Edit or a shell redirect or tee,
     of text that holds a secret (key, token, private key, password) or an
-    email address (a git remote such as git@host:org/repo.git or
-    ssh://git@host/... is not one), and for the bug intake 00-bug.md also
+    email address (a git remote, git@host:org/repo.git or
+    ssh://git@host/..., is not one; any other user@host is), and for the bug intake 00-bug.md also
     other personal data (phone, card, PAN or Aadhaar number). The patterns
     are scripts/security_patterns.json.
 The guard sees the words of a command, not what a program does. A script
@@ -132,6 +133,10 @@ INTERPRETERS = re.compile(r"^(python[0-9.]*|pypy[0-9.]*|node|nodejs|perl|ruby|ph
 CODE_FLAGS = ("-c", "-e", "-E", "-p", "-r", "--eval", "--print", "eval")
 # flok's own repro.py, the one only the orchestrator runs.
 OWN_REPRO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "repro.py")
+# Inline code that loads a module named repro: import, from, runpy, importlib.
+REPRO_MODULE = re.compile(r"\b(run_module|import_module|__import__)\(\s*['\"](\w+\.)*repro['\"]|"
+                          r"(^|[;\n])\s*(import\s+(\w+\.)*repro\b(?!\.)|from\s+(\w+\.)*repro\s+import\b)",
+                          re.IGNORECASE)
 # Python options that take the next word as their value.
 PYTHON_VALUE_FLAGS = ("-W", "-X", "-Q", "--check-hash-based-pycs")
 # Folders that may not be moved or removed as a whole.
@@ -823,8 +828,11 @@ def runs_own_repro(words, bodies, directory):
             return "runs it as a script"
         break
     for text in code_of(words, bodies):
-        if re.search(r"\brepro\b", text, re.IGNORECASE):
-            return "runs code that names repro"
+        for path in re.findall(r"[\w./~-]*repro\.py\b", text, re.IGNORECASE):
+            if fold(resolve(path, directory)) == own:
+                return "runs code that names flok's %s" % path
+        if REPRO_MODULE.search(text):
+            return "runs code that loads the module repro"
     return None
 
 
@@ -987,9 +995,12 @@ def sensitive(text, personal):
 
 def remote(text, found):
     """True if an email-shaped match is the user part of a git remote:
-    ssh://git@host/..., git+ssh://git@host/..., or git@host:org/repo."""
+    ssh://git@host/..., git+ssh://git@host/..., or git@host:org/repo. Only
+    the user git: jane@corp.com:thanks is an email."""
+    if not found.group(0).startswith("git@"):
+        return False
     before, after = text[:found.start()], text[found.end():]
-    if re.search(r"[A-Za-z][A-Za-z0-9+.-]*://$", before):
+    if re.search(r"(^|[^A-Za-z0-9+.-])(git\+)?ssh://$", before):
         return True
     return bool(re.match(r":[^\s:/][^\s]*", after))
 

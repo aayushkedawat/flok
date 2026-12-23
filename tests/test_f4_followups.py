@@ -8,6 +8,8 @@
      or a reporter after reporter options;
   4  an unmatched apostrophe in a test script does not crash verify;
   5  git+https://git@host/... is a git remote, not an email.
+After the review of PR #6: quoted words with brackets, comments in config
+files, npm run -w, run-s patterns, and a large nested config read quickly.
 Still not counted: start, dev, lint, build, coverage and entry paths.
 
 Run with: python3 -m unittest tests.test_f4_followups
@@ -120,6 +122,78 @@ class Apostrophe(Followups):
     def test_and_other_files_still_pass(self):
         package = self.package({"test": "jest --testNamePattern=it's"})
         self.does_not_count({"src/orders/helpers.ts": "x\n", "package.json": package}, "src/orders/helpers.ts")
+
+
+# ------------------------------------------------------------ review of PR #6
+
+class QuotedWords(Followups):
+    def test_a_quoted_path_with_brackets(self):
+        self.counts({"tests/(e2e)/run.js": "x\n", "package.json": self.package(
+            {"test": "jest \"tests/(e2e)/run.js\""})}, "tests/(e2e)/run.js")
+
+    def test_a_quoted_option_value_with_brackets(self):
+        self.counts({"my (x)/s.js": "x\n", "package.json": self.package(
+            {"test": "jest --setupFiles=\"./my (x)/s.js\""})}, "my (x)/s.js")
+
+    def test_unquoted_operators_are_still_split(self):
+        self.counts({"tools/e.js": "x\n", "package.json": self.package(
+            {"test": "(npm run unite)&&jest", "unite": "node tools/e.js"})}, "tools/e.js")
+
+
+class Comments(Followups):
+    VITE = ("export default {\n  test: { setupFiles: [\n    './tools/s1.ts', // don't remove\n"
+            "    /* it's here too */ './tools/s2.ts',\n    // './tools/old.ts',\n  ] },\n"
+            "  // setupFiles: ['./tools/old2.ts'],\n"
+            "  server: { proxy: { '/api': 'http://localhost:3000' } },\n"
+            "  build: { lib: { entry: 'src/main.ts' } },\n};\n")
+    FILES = {"tools/s1.ts": "x\n", "tools/s2.ts": "x\n", "tools/old.ts": "x\n", "tools/old2.ts": "x\n",
+             "src/main.ts": "x\n"}
+
+    def test_an_apostrophe_in_a_comment_does_not_make_the_entry_count(self):
+        self.does_not_count(dict(self.FILES, **{"vite.config.ts": self.VITE}),
+                            "src/main.ts", "tools/old.ts", "tools/old2.ts")
+
+    def test_the_setup_files_around_the_comments_count(self):
+        self.counts(dict(self.FILES, **{"vite.config.ts": self.VITE}), "tools/s1.ts", "tools/s2.ts")
+
+
+class MoreCalls(Followups):
+    def test_npm_run_with_a_workspace(self):
+        self.counts({"config/w.json": "{}\n", "package.json": self.package(
+            {"test": "npm run -w api unit", "unit": "jest -c config/w.json", "api": "node tools/api.js"})},
+            "config/w.json")
+
+    def test_the_workspace_name_is_not_a_script(self):
+        self.does_not_count({"tools/api.js": "x\n", "package.json": self.package(
+            {"test": "npm run --workspace api unit", "unit": "jest", "api": "node tools/api.js"})},
+            "tools/api.js")
+
+    def test_run_s_with_a_pattern(self):
+        files = {"config/ua.json": "{}\n", "config/ubc.json": "{}\n", "tools/la.js": "x\n"}
+        package = self.package({"test": "run-s unit:*", "unit:a": "jest -c config/ua.json",
+                                "unit:b:c": "jest -c config/ubc.json", "lint:a": "node tools/la.js"})
+        self.counts(dict(files, **{"package.json": package}), "config/ua.json")
+        self.setUp()
+        self.does_not_count(dict(files, **{"package.json": package}), "config/ubc.json", "tools/la.js")
+
+    def test_run_s_with_a_double_star(self):
+        self.counts({"config/ubc.json": "{}\n", "package.json": self.package(
+            {"test": "run-s unit:**", "unit:b:c": "jest -c config/ubc.json"})}, "config/ubc.json")
+
+
+class LargeConfig(Followups):
+    def test_a_large_nested_config_is_read_quickly(self):
+        import time
+        depth = 4000
+        text = ("module.exports = {\n  setupFiles: ['./tools/big.js'],\n  globals: "
+                + "{ k: " * depth + "1" + " }" * depth + ",\n};\n")
+        self.assertGreater(len(text), 30000)
+        self.lock_with({"jest.config.js": text, "tools/big.js": "x\n"})
+        started = time.monotonic()
+        proc = self.change_and_verify("tools/big.js")
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(proc.returncode, 5, proc.stdout + proc.stderr)
+        self.assertIn("tools/big.js", json.loads(proc.stdout)["runner_config"])
 
 
 class GitHttpsRemote(round3.Remotes):

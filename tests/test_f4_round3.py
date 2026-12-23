@@ -258,9 +258,12 @@ class WholeLockAnchor(prior.Repro):
 
 
 class JudgeRules(prior.Repro):
-    def test_expect_found_only_in_the_stack_frames_is_another_reason(self):
+    def test_a_thrown_error_the_tester_did_not_name_is_not_reproduced_by_its_stack(self):
+        # The rule the review found unguarded: a thrown error is a reproduction
+        # only if the Tester named it. Text from its stack frames does not name it.
+        self.runner("jest-exception.json", 1)
         self.begin_and_write()
-        proc = self.run_repro(expect="orders.total.spec.ts:14")
+        proc = self.run_repro(expect="orders.total.spec.ts:6")
         self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
         self.assertIn("stack", json.loads(proc.stdout)["reason"])
 
@@ -268,7 +271,8 @@ class JudgeRules(prior.Repro):
         report = self.subset("pytest.xml", {"test_with_fixture"}, "junit")
         self.runner(report, 1, fmt="junit-xml")
         self.begin_and_write("tests/test_total.py")
-        proc = self.run_repro(name="test_with_fixture", path="tests/test_total.py", expect="FileNotFoundError")
+        proc = self.run_repro(name="tests/test_total.py::test_with_fixture", path="tests/test_total.py",
+                              expect="FileNotFoundError")
         self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
         self.assertIn("setup", json.loads(proc.stdout)["reason"])
 

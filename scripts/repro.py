@@ -35,7 +35,13 @@ verify  After the fix: refuses (exit 3) if the test differs from the one in the
         and requires it to pass both times, counts the lines the fix changed
         (the test left out) against `fix_max_lines` from the profile, and
         lists the changed files that configure the test runner
-        (`runner_config`), which the developer has to see.
+        (`runner_config`): known config and setup files, and the files
+        package.json or a jest/vitest config names. Any of them changed is
+        exit 5, unless --accept-runner-config gives the developer's reason,
+        which is written into the run's log and the result.
+        The anchor is a sha256 over all of repro.json (base_tree, runs and
+        the time included); verify recomputes it and compares it with the
+        one stored and the one given.
 status  What is begun and locked, and the command that will run.
 unlock  Removes the lock. Only on the developer's word.
 
@@ -56,10 +62,13 @@ Exit codes:
      unreadable. Nothing was locked.
   3  verify: the locked test, its record, its snapshot or the repro command
      was changed or deleted, or the anchor does not match.
+  5  verify: the test passes twice, but the fix changed files that configure
+     the test runner (`runner_config`) and no --accept-runner-config was
+     given. Not a pass: the developer decides.
   4  run: the test failed for another reason: the file did not compile or
      load, setup or a fixture failed, the test is not there, another test in
      the file failed, no --expect was given or the failure does not contain
-     it, the runner timed out or wrote no report, the two runs disagree
+     it outside its stack frames, the runner timed out or wrote no report, the two runs disagree
      (flaky), or the Tester changed other files too, the repro command in the
      profile included. Nothing was locked.
 """
@@ -80,7 +89,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import worktrees  # noqa: E402
 
 PLUGIN = Path(__file__).resolve().parent.parent
-REPRODUCED, PASSED, CANNOT, CHANGED, OTHER = 0, 1, 2, 3, 4
+REPRODUCED, PASSED, CANNOT, CHANGED, OTHER, CONFIG = 0, 1, 2, 3, 4, 5
 FAILING = 1
 DEFAULT_LIMIT = 80
 MAX_TIMEOUT = 540  # the Bash tool stops a call after 600 seconds
@@ -90,10 +99,18 @@ ANCHORED = ("test", "name", "expect", "sha256", "config")
 MIN_EXPECT = 3
 # Changed files that configure how a test runs. A fix that touches one can make
 # the locked test pass without fixing anything, so the developer sees them.
-RUNNER_CONFIG = re.compile(r"(^|/)(package\.json|(jest|vitest|babel|karma)\.config\.[^/]+|\.babelrc[^/]*|"
+RUNNER_CONFIG = re.compile(r"(^|/)(package\.json|(jest|vitest|vite|babel|karma)\.config\.[^/]+|\.babelrc[^/]*|"
                            r"\.swcrc|tsconfig[^/]*\.json|jest\.setup[^/]*|setupTests[^/]*|\.mocharc[^/]*|"
+                           r"jest-setup\.[^/]+|setup-jest\.[^/]+|jest-e2e\.json|vitest\.(setup|workspace)[^/]*|"
+                           r"\.env\.test[^/]*|"
                            r"pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini|conftest\.py|pubspec\.yaml|"
-                           r"dart_test\.yaml|analysis_options\.yaml|flutter_test_config\.dart)$|(^|/)__mocks__/")
+                           r"dart_test\.yaml|analysis_options\.yaml|flutter_test_config\.dart)$|(^|/)__mocks__/|"
+                           r"(^|/)tests?/setup\.[^/]+$")
+# Stack frames of a failure: JavaScript `at ...`, Python `File "...", line n`
+# and `path.py:7: Error`, Dart `file.dart 12:3`, and `#3 ...` frames.
+FRAME = re.compile(r"^\s*(at\s+\S|File \".*\", line \d+|#\d+\s|\S+\.py:\d+:\s|\S+\.dart \d+:\d+)")
+# A quoted path in a runner's config file.
+CONFIG_PATH = re.compile(r"[\"'`]((?:<rootDir>/|\./|\.\./)?[\w@.\-/]+\.(?:[cm]?[jt]sx?|json|ya?ml))[\"'`]")
 
 
 class Stop(Exception):
@@ -416,6 +433,10 @@ def judge(config, report, code, timeout, project, test, name, expect, need_expec
         if expect not in case.message:
             return OTHER, "the test failed, but its failure does not contain the expected text %r" % expect, \
                 case.message, case
+        if expect not in without_frames(case.message):
+            return OTHER, ("the expected text %r is only in the stack frames of the failure, not in what failed: "
+                           "give text from the failure itself, such as the expected or the actual value, or the "
+                           "error's message if the error is the bug" % expect), case.message, case
         return REPRODUCED, "reproduced", case.message, case
     if case.kind != "assertion":
         first = case.message.splitlines()[0] if case.message else "an error"
@@ -426,6 +447,57 @@ def judge(config, report, code, timeout, project, test, name, expect, need_expec
                        "text from the failure that shows the bug (the expected or the actual value)"), \
             case.message, case
     return REPRODUCED, "reproduced", case.message, case
+
+
+def without_frames(message):
+    return "\n".join(l for l in message.splitlines() if not FRAME.match(l))
+
+
+def named_by_config(project):
+    """Files the project's package.json or jest/vitest config names: setup
+    files, other configs. Paths from the project folder."""
+    texts = []
+    try:
+        package = json.loads((project / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        package = None
+    if isinstance(package, dict):
+        def strings(value):
+            if isinstance(value, str):
+                yield value
+            elif isinstance(value, dict):
+                for item in value.values():
+                    yield from strings(item)
+            elif isinstance(value, list):
+                for item in value:
+                    yield from strings(item)
+        for key in ("jest", "vitest", "mocha", "ava"):
+            texts += ['"%s"' % s for s in strings(package.get(key))]
+        for command in (package.get("scripts") or {}).values() if isinstance(package.get("scripts"), dict) else ():
+            if isinstance(command, str):
+                texts += ['"%s"' % word for word in command.split()]
+    for path in project.iterdir() if project.is_dir() else ():
+        if re.match(r"^(jest|vitest|vite)\.config\.[^/]+$", path.name) and path.is_file():
+            try:
+                texts.append(path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                pass
+    found = set()
+    for text in texts:
+        for match in CONFIG_PATH.finditer(text):
+            name = match.group(1)
+            for start in ("<rootDir>/", "./"):
+                if name.startswith(start):
+                    name = name[len(start):]
+            name = os.path.normpath(name).replace(os.sep, "/")
+            if not name.startswith("../") and "/node_modules/" not in "/" + name:
+                found.add(name)
+    return found
+
+
+def runner_config(project, files):
+    named = named_by_config(project)
+    return [f for f in files or [] if RUNNER_CONFIG.search(f) or f in named]
 
 
 # -------------------------------------------------------------- the commands
@@ -445,14 +517,12 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def anchored(record):
-    return {key: record.get(key) for key in ANCHORED}
-
-
-def anchor_of(record):
-    """The sha256 the orchestrator notes: over the test's sha256, its name, the
-    --expect text and the repro command."""
-    return hashlib.sha256(json.dumps(anchored(record), sort_keys=True).encode("utf-8")).hexdigest()
+def anchor_of(lock):
+    """The sha256 the orchestrator notes: over all of repro.json but the
+    anchor itself (the test's sha256, name, --expect text, repro command,
+    base_tree, runs, time)."""
+    return hashlib.sha256(json.dumps({k: v for k, v in lock.items() if k != "anchor"},
+                                     sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def current_config(project):
@@ -529,7 +599,8 @@ def run(task, args):
     record = {"test": test, "name": args.name, "expect": args.expect, "sha256": sha256(task.project / test),
               "config": config}
     lock = dict(record, full_name=case.full, base_tree=task.snapshot("base", record), run=runs[0], runs=runs,
-                command=command, anchor=anchor_of(record), locked_at=now())
+                command=command, locked_at=now())
+    lock["anchor"] = anchor_of(lock)
     task.write(task.lock_file, lock)
     result.update(locked=str(task.lock_file), anchor=lock["anchor"], sha256=record["sha256"])
     return result, REPRODUCED
@@ -544,6 +615,13 @@ def verify(task, args):
     def changed(reason):
         return {"result": "changed", "reason": reason, "test": test}, CHANGED
 
+    if args.accept_runner_config is not None and not args.accept_runner_config.strip():
+        raise Stop(CANNOT, "--accept-runner-config needs the developer's reason, in their words")
+    if lock.get("anchor") != anchor_of(lock):
+        return changed("repro.json was changed since %s was locked: its content no longer matches the anchor "
+                       "written with it" % test)
+    if args.anchor is not None and args.anchor.strip().lower() != lock["anchor"]:
+        return changed("the lock does not match the anchor the orchestrator noted when the test was locked")
     record, base_tree = lock, lock.get("base_tree")
     if base_tree is not None and task.top is not None:
         # Locked with git: the snapshot commit is the record, not repro.json.
@@ -551,6 +629,9 @@ def verify(task, args):
         if found is None:
             return changed("the snapshot of the lock (%sbase) is gone, so the locked test cannot be checked. "
                            "Tell the developer" % task.refs)
+        if found[0] != base_tree:
+            return changed("repro.json's base_tree is not the tree of the lock's snapshot commit (%sbase): it "
+                           "was changed since %s was locked" % (task.refs, test))
         base_tree, record = found
         differs = [key for key in ANCHORED if record.get(key) != lock.get(key)]
         if differs:
@@ -564,8 +645,6 @@ def verify(task, args):
     if not path.is_file() or sha256(path) != record.get("sha256"):
         return changed("the locked test %s was %s since it was locked. It must pass unchanged: put it back as it "
                        "was locked" % (test, "deleted" if not path.is_file() else "changed"))
-    if args.anchor is not None and args.anchor.strip().lower() != anchor_of(record):
-        return changed("the lock does not match the anchor the orchestrator noted when the test was locked")
     config = record.get("config")
     profile_config, limit = repro_config(task.project)
     if config is None:  # locked before the command was part of the lock
@@ -601,12 +680,27 @@ def verify(task, args):
     lines = files = None
     if base_tree and task.top is not None:
         lines, files = task.numstat(base_tree, task.tree_now(), test)
+    configured = runner_config(task.project, files)
+    accepted = None
+    if passed and configured and args.accept_runner_config is not None:
+        accepted = {"files": configured, "reason": args.accept_runner_config.strip(), "at": now()}
+        with open(str(log), "a", encoding="utf-8") as handle:
+            handle.write("\nflok repro verify: runner configuration change accepted at %s: %s\nreason: %s\n"
+                         % (accepted["at"], ", ".join(configured), accepted["reason"]))
     result = {"result": "passed" if passed else "failing", "test": test, "name": record["name"],
               "reason": reason, "failure": short(failure), "run": runs[0], "runs": runs, "log": str(log),
               "changed_lines": lines, "files": files, "limit": limit,
               "oversize": lines is not None and lines > limit,
-              "runner_config": [f for f in files or [] if RUNNER_CONFIG.search(f)],
+              "runner_config": configured,
               "anchor_checked": args.anchor is not None}
+    if accepted:
+        result["accepted_runner_config"] = accepted
+    if passed and configured and not accepted:
+        result.update(result="runner_config", reason=(
+            "the locked test passes twice, but the fix changed files that configure the test runner (%s): it may "
+            "pass because of them. Show the developer the change; with their word, verify again with "
+            "--accept-runner-config \"<their reason>\"" % ", ".join(configured)))
+        return result, CONFIG
     return result, 0 if passed else FAILING
 
 
@@ -659,6 +753,9 @@ def main(argv):
             command.add_argument("--expect", help="text the failure must contain (required for a reproduction)")
         if name == "verify":
             command.add_argument("--anchor", help="the anchor `run` printed, as the orchestrator noted it")
+            command.add_argument("--accept-runner-config", metavar="REASON",
+                                 help="the developer accepts the changed runner configuration, for this reason "
+                                      "(written into the log)")
     args = parser.parse_args(argv)
     project = Path(args.project).resolve()
     task_dir = Path(args.task_dir)
@@ -680,7 +777,8 @@ def main(argv):
     print(json.dumps(result, indent=2))
     labels = {("run", 0): "reproduced twice, and the test is locked", ("run", 1): "not reproduced: the test passed",
               ("run", 4): "not reproduced: it failed for another reason", ("verify", 0): "the locked test passes",
-              ("verify", 1): "the locked test still fails", ("verify", 3): "the locked test or its lock was changed"}
+              ("verify", 1): "the locked test still fails", ("verify", 3): "the locked test or its lock was changed",
+              ("verify", 5): "the locked test passes, but the fix changed the test runner's configuration"}
     if (args.command, code) in labels:
         print("flok repro %s: %s" % (args.command, labels[(args.command, code)]), file=sys.stderr)
     return code

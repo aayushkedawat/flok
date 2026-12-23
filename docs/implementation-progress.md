@@ -171,7 +171,7 @@ Gaps in `runner_config` and the email exception that were caught by the wider ma
 
 The other side stays tested: `start`, `dev`, `lint`, `build`, coverage and entry paths, and scripts no test script calls, do not count (`MissedKeys`, `CalledScripts`, `NestedValues`, and `ConfigKeys` in `tests/test_f4_round4.py`). Smoke: not run; nothing here changes `commands/flok.md` or the form of a round.
 
-**CI**: FOLLOWUP_CI
+**CI** (GitHub Actions, 7adc669, the code change): 559 tests on Python 3.9 (ubuntu-24.04) and 3.x (ubuntu-latest), OK, one skip (the F3 letter-case test, by design on Linux).
 
 ## F3: task file ownership and parallel coders in worktrees
 

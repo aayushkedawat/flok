@@ -181,7 +181,12 @@ class OneWayToARef(unittest.TestCase):
         body = helper[start:helper.index("\ndef ", start + 1)]
         self.assertIn('"--no-deref"', body)
         self.assertIn('"symbolic-ref"', body)
-        for f in sorted((ROOT / "scripts").glob("*.py")) + sorted((ROOT / "hooks").glob("*.py")):
+        # hooks/guard.py names update-ref only to judge an agent's command; it runs no git that writes.
+        files = sorted((ROOT / "scripts").glob("*.py")) + [f for f in sorted((ROOT / "hooks").glob("*.py"))
+                                                         if f.name != "guard.py"]
+        guard = (ROOT / "hooks" / "guard.py").read_text(encoding="utf-8")
+        self.assertNotIn('"update-ref", ', guard.replace('("update-ref", "replace")', ""))
+        for f in files:
             text = f.read_text(encoding="utf-8")
             if f.name == "worktrees.py":
                 text = text.replace(body, "")

@@ -62,7 +62,7 @@ What was checked in the Claude Code docs and against Claude Code 2.1.353 for F4:
 
 **Where its state lives.** `repro.json` in the task folder, written only by `scripts/repro.py`, as `wave.json` is by `worktrees.py`. No new key in `status.json`; the mode is told by the intake file (`00-bug.md` or `00-review.md`) and the stage names.
 
-**Why the security agent does not write the log.** It runs at the same time as the Reviewer, which appends to `04-review-log.md`. Two writers of one file at once lose a round. The security agent has only Read, Glob and Grep and returns its round; the orchestrator appends it once both have finished. `review_gate.py` then reads both rounds and the scan, so the gate does not rest on either agent's verdict.
+**Why neither reviewer writes the log.** The Reviewer and the security agent run at the same time, and two writers of one file at once lose a round. Neither reviewer writes the log: the Reviewer has no Write or Edit tool and the security agent has only Read, Glob and Grep, so each returns its round as a block, and the orchestrator checks each block's one heading and appends both, word for word, once both have finished. Under agentkit's guard this is the only way, since the Reviewer's shell may not write files. `review_gate.py` then reads both rounds and the scan, so the gate does not rest on either agent's verdict.
 
 ### The lock, after the review of PR #5
 

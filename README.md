@@ -203,6 +203,19 @@ Limits:
 
 The agentkit guard (milestone R2 of the wider plan) replaces it.
 
+### Under agentkit's guard
+
+`agentpack.json` at the repo root is the manifest for agentkit's guard, but the guard side is not released yet: agentkit's main has no `agentkit pack approve`, and its loader refuses a pack that ships `hooks/`, as flok does. Until both land, flok runs only as a normal Claude Code plugin, and that is unchanged.
+
+Once it is, `agentkit pack approve` pins the pack's files (a changed file needs approving again), and a guarded run is a fix task (`/flok fix`) with these limits:
+
+- **No ship.** There is no `git push`, `git commit`, `git merge` or `gh`. The run stops before ship with `pending_approval` set to `04-review-log.md`, and shipping is done outside it.
+- **No network** and no MCP tools. Dependencies are installed before the run; the run cannot `npm install`.
+- **No Glob and no Grep tools.** Agents read with Read and look with the `ls`, `grep` and `rg` commands.
+- **No feature waves.** `worktrees.py` is not in the manifest, so feature tasks, which build in worktrees, do not run under the guard.
+- The scripts are allowed as `python3 */scripts/<name>.py *` and `python3 */hooks/events.py *`. agentkit is to bind that pattern to the pack's own copy of each script, so a `scripts/` folder elsewhere does not match.
+- Only the node stack's commands (`npm test`, `npm run build`, `npm run lint`, `npx jest`, `npx tsc`) are in the manifest so far.
+
 ### Gate events
 
 If `~/.agentkit/` exists, the orchestrator appends a `gate.opened` event to `~/.agentkit/events.jsonl` when it puts a draft in front of you and a `gate.decided` event when you approve it or ask for changes (`hooks/events.py`, in the format of `contracts/schemas/event.schema.json`). Without that folder nothing is written.

@@ -11,6 +11,8 @@ pending_approval.
 Run with: python3 -m unittest discover tests
 Standard library only.
 """
+import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -22,6 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_guard  # noqa: E402
+import test_repro  # noqa: E402
+import test_review_gate  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 PACK = ROOT / "agentpack.json"
@@ -71,6 +75,34 @@ def covers(glob, entry):
     if glob.endswith("/**"):
         return entry.startswith(glob[:-2]) and ".." not in entry
     return False
+
+
+def matches(glob, path):
+    """True if a manifest path glob holds the repo-relative path.
+
+    * is one name, ** any number of names; neither reaches a name that starts
+    with a dot unless the glob spells the dot itself.
+    """
+    g, p = glob.split("/"), path.split("/")
+
+    def go(i, j):
+        if i == len(g):
+            return j == len(p)
+        if g[i] == "**":
+            k = j
+            while True:
+                if go(i + 1, k):
+                    return True
+                if k == len(p) or p[k].startswith("."):
+                    return False
+                k += 1
+        if j == len(p):
+            return False
+        if p[j].startswith(".") and not g[i].startswith("."):
+            return False
+        return fnmatch.fnmatchcase(p[j], g[i]) and go(i + 1, j + 1)
+
+    return go(0, 0)
 
 
 def allows(pattern, command):
@@ -315,3 +347,178 @@ class ReadmeSection(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+REVIEW_LOG = ".context/tasks/*/04-review-log.md"
+PLUGIN_ROOT = "/plugin"
+SCRIPT_CALL = re.compile(r'python3 "\$\{CLAUDE_PLUGIN_ROOT\}/((?:scripts|hooks)/[a-z_]+\.py)"([^`\n]*)')
+
+
+def as_guard_sees(command):
+    """The command with ${CLAUDE_PLUGIN_ROOT} filled in and the quotes taken off its words."""
+    return command.replace('"${CLAUDE_PLUGIN_ROOT}', PLUGIN_ROOT).replace('.py"', ".py", 1)
+
+
+class Matching(unittest.TestCase):
+    def test_globs_both_sides(self):
+        self.assertTrue(matches(REVIEW_LOG, ".context/tasks/2026-12-21-total/04-review-log.md"))
+        self.assertFalse(matches(REVIEW_LOG, ".context/tasks/2026-12-21-total/status.json"))
+        self.assertFalse(matches(REVIEW_LOG, ".context/tasks/a/b/04-review-log.md"))
+        self.assertFalse(matches(REVIEW_LOG, ".context/04-review-log.md"))
+        self.assertTrue(matches("**", "src/orders/orders.service.ts"))
+        self.assertFalse(matches("**", ".git/objects/ab/cd"))
+        self.assertFalse(matches("**", "src/.env"))
+        self.assertTrue(matches(".git/refs/flok/**", ".git/refs/flok/repro/t-1/begin"))
+        self.assertFalse(matches(".git/refs/flok/**", ".git/refs/heads/main"))
+        self.assertTrue(matches(".context/**", ".context/tasks/t/review/round-1-scan.json"))
+
+    def test_commands_both_sides(self):
+        call = as_guard_sees('python3 "${CLAUDE_PLUGIN_ROOT}/hooks/events.py" opened --task t --artifact a --hash h')
+        self.assertEqual(call, "python3 /plugin/hooks/events.py opened --task t --artifact a --hash h")
+        self.assertTrue(allows("python3 */hooks/events.py *", call))
+        self.assertFalse(allows("python3 */scripts/repro.py *", call))
+
+
+class FixModeWrites(test_repro.Project):
+    """A whole fix task, step by step, with the real scripts in a temp repo.
+
+    Every file a step creates, changes or removes inside the repo (.git
+    included) must be inside the write globs of whoever takes that step: the
+    pack's own for the orchestrator and its scripts, the agent's for a
+    specialist. The specialists' steps do what their instructions in agents/
+    say; the scripts' writes are whatever the scripts really write, so a
+    script that starts writing somewhere new fails here.
+    """
+
+    def snapshot(self):
+        seen = {}
+        for folder, _dirs, files in os.walk(str(self.repo)):
+            for name in files:
+                path = Path(folder) / name
+                st = path.stat()
+                seen[path.relative_to(self.repo).as_posix()] = (
+                    st.st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
+        return seen
+
+    def step(self, who, action):
+        before = self.snapshot()
+        result = action()
+        after = self.snapshot()
+        written = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
+        self.writes.append((who, sorted(written)))
+        return result
+
+    def script(self, path, *args, code=0, env=None):
+        proc = subprocess.run([sys.executable, str(ROOT / path)] + list(args), cwd=str(self.repo),
+                              capture_output=True, text=True, timeout=300, env=env)
+        self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
+        return proc
+
+    def append(self, path, text):
+        with open(str(self.repo / path), "a", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def walk(self):
+        self.writes = []
+        task = ".context/tasks/" + test_repro.TASK
+        log = task + "/04-review-log.md"
+        home = self.tmp / "home"
+        home.mkdir()
+        env = dict(os.environ, HOME=str(home))
+        # Intake (§9 steps 3, 5, 6): the orchestrator writes these itself.
+        self.step("pack", lambda: [self.append(".context/active-task.txt", test_repro.TASK + "\n"),
+                                   self.append(task + "/00-bug.md", "# Bug\n")])
+        self.step("pack", lambda: self.repro("begin"))
+        self.step("flok-tester", lambda: self.write_test())
+        run = self.step("pack", lambda: self.run_repro(expect="Expected: 11"))
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        anchor = json.loads(run.stdout)["anchor"]
+        self.step("flok-coder", lambda: (self.repo / test_repro.SERVICE).write_text(
+            test_repro.SERVICE_TEXT.replace("items.length - 1", "items.length"), encoding="utf-8"))
+        self.runner("jest-passed.json", 0)  # the test's stand-in runner, not a step
+        verify = self.step("pack", lambda: self.repro("verify", "--anchor", anchor))
+        self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+        self.step("pack", lambda: self.script("scripts/run_checks.py", "--task-dir", task))
+        template = (ROOT / "templates" / "04-review-log.md").read_text(encoding="utf-8").split("\n---\n")[0]
+        self.step("pack", lambda: self.append(log, template + "\n---\n\n"))
+        self.step("pack", lambda: self.script("scripts/security_scan.py", "--task-dir", task))
+        self.step("flok-reviewer", lambda: self.append(log, test_review_gate.reviewer()))
+        self.step("flok-security", lambda: None)  # it returns its block; it writes nothing
+        self.step("pack", lambda: self.append(log, test_review_gate.security()))
+        self.step("pack", lambda: self.script("scripts/review_gate.py", "--task-dir", task))
+        digest = hashlib.sha256((self.repo / log).read_bytes()).hexdigest()
+        for kind in (["opened"], ["decided", "--decision", "approved"]):
+            self.step("pack", lambda kind=kind: self.script(
+                "hooks/events.py", kind[0], "--task", test_repro.TASK, "--artifact", "04-review-log.md",
+                "--hash", digest, *kind[1:], env=env))
+        self.step("pack", lambda: self.append(task + "/status.json", "\n"))
+        return self.writes
+
+    def test_every_write_of_a_fix_task_is_inside_the_manifest(self):
+        p = pack()
+        globs = {"pack": p["permissions"]["write"]}
+        globs.update({a["name"]: a["permissions"]["write"] for a in p["agents"]})
+        writes = self.walk()
+        self.assertTrue(any(paths for who, paths in writes if who == "flok-reviewer"))
+        for who, paths in writes:
+            for path in paths:
+                with self.subTest(who=who, path=path):
+                    self.assertTrue(any(matches(g, path) for g in globs[who]),
+                                    "%s writes %s, which its write globs %s do not hold" % (who, path, globs[who]))
+
+    def test_the_reviewer_writes_the_log_and_nothing_else(self):
+        reviewer = {a["name"]: a for a in pack()["agents"]}["flok-reviewer"]
+        self.assertEqual(reviewer["permissions"]["write"], [REVIEW_LOG])
+        text = (ROOT / "agents" / "flok-reviewer.md").read_text(encoding="utf-8")
+        self.assertIn("Append a dated round entry to `04-review-log.md`", text)
+        flok = (ROOT / "commands" / "flok.md").read_text(encoding="utf-8")
+        self.assertIn("`<task dir>` is `.context/tasks/<task folder name>`", flok)
+
+    def test_agents_that_write_nothing(self):
+        agents = {a["name"]: a for a in pack()["agents"]}
+        for name in ("flok-security", "flok-github-expert"):
+            self.assertEqual(agents[name]["permissions"]["write"], [], name)
+
+
+class ScriptsTheOrchestratorRuns(unittest.TestCase):
+    def test_every_script_flok_md_runs_is_allowed_but_worktrees(self):
+        text = (ROOT / "commands" / "flok.md").read_text(encoding="utf-8")
+        shell = pack()["permissions"]["shell"]
+        calls = [m.group(0) for m in SCRIPT_CALL.finditer(text)]
+        scripts = {m.group(1) for m in SCRIPT_CALL.finditer(text)}
+        self.assertIn("hooks/events.py", scripts)
+        self.assertIn("scripts/repro.py", scripts)
+        for call in calls:
+            command = as_guard_sees(call.rstrip()).replace("<", "x").replace(">", "x")
+            if not command.split()[1].endswith("/scripts/worktrees.py"):
+                command += " x" if command.endswith(".py") else ""
+            with self.subTest(call=command):
+                allowed = any(allows(p, command) for p in shell)
+                self.assertEqual(allowed, "/scripts/worktrees.py" not in command, command)
+
+    def test_events_is_allowed_like_the_other_scripts(self):
+        self.assertIn("python3 */hooks/events.py *", pack()["permissions"]["shell"])
+
+
+class ShipStopRejected(unittest.TestCase):
+    def setUp(self):
+        self.text = (ROOT / "commands" / "flok.md").read_text(encoding="utf-8")
+
+    def test_step_14_says_what_a_no_does(self):
+        step = [l for l in self.text.splitlines() if l.startswith("14. `review_approved`")][0]
+        for word in ("--decision rejected", "fix_in_progress", "step 10", "active-task.txt", "`strict`"):
+            self.assertIn(word, step)
+
+    def test_review_approved_row_says_what_a_no_does(self):
+        row = [l for l in self.text.splitlines() if l.startswith("| `review_approved` |")][0]
+        for word in ("--decision rejected", "coding_in_progress", "§9 step 14"):
+            self.assertIn(word, row)
+
+
+class ReadmeIsTrueToday(unittest.TestCase):
+    def test_says_the_guard_side_is_not_released(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        body = re.search(r"^### Under agentkit's guard\n(.*?)(?=^#)", text, re.M | re.S).group(1)
+        for words in ("not released yet", "refuses", "`hooks/`", "Once it is", "worktrees.py",
+                      "feature"):
+            self.assertIn(words, body)

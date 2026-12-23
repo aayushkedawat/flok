@@ -24,7 +24,14 @@ import test_f4_round3 as round3  # noqa: E402
 import test_f4_round4 as round4  # noqa: E402
 
 
-class Followups(round4.ConfigKeys):
+class Followups(round3.prior.Repro):
+    # The helpers of the round 3 and 4 tests, borrowed rather than inherited,
+    # so that their tests do not run again in every class here.
+    lock_with = round3.RunnerConfig.lock_with
+    change_and_verify = round3.RunnerConfig.change_and_verify
+    package = round4.ConfigKeys.package
+    code_of = round4.ConfigKeys.code_of
+
     def counts(self, files, *paths):
         self.lock_with(files)
         for path in paths:
@@ -184,10 +191,10 @@ class MoreCalls(Followups):
 class LargeConfig(Followups):
     def test_a_large_nested_config_is_read_quickly(self):
         import time
-        depth = 4000
+        depth = 14000
         text = ("module.exports = {\n  setupFiles: ['./tools/big.js'],\n  globals: "
                 + "{ k: " * depth + "1" + " }" * depth + ",\n};\n")
-        self.assertGreater(len(text), 30000)
+        self.assertGreater(len(text), 90000)  # about 100 KB, as in the review
         self.lock_with({"jest.config.js": text, "tools/big.js": "x\n"})
         started = time.monotonic()
         proc = self.change_and_verify("tools/big.js")

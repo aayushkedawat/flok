@@ -169,6 +169,18 @@ Gaps in `runner_config` and the email exception that were caught by the wider ma
 | 4 unmatched quote | A test script that `shlex` cannot split is split on blanks instead: no crash | `Apostrophe` |
 | 5 `git+https` | `git+https://git@host/…`, `git+http://` and `git://` are git remotes, still only for the user `git` | `GitHttpsRemote` |
 
+**After the review of PR #6** (tests first, 1282f1a: 9 failures on 5f11dfb, all in the new cases):
+
+| Point | What changed | Tests |
+| --- | --- | --- |
+| 1 quotes before operators | A test script is split by `shlex` with `punctuation_chars`, so `jest "tests/(e2e)/run.js"` and `--setupFiles="./my (x)/s.js"` count, and `&&`, `(`, `)` outside quotes are still split off; an unmatched quote still falls back to a plain split | `QuotedWords` |
+| 2 comments | Config files are read in one pass that blanks `//` and `/* */` comments outside strings, so an apostrophe in a comment no longer makes `build.lib.entry` count, and a commented-out key does not count | `Comments` |
+| extra: `-w` | `npm run -w api unit` (also `--workspace`, `--prefix`, `--filter`, ...) calls `unit`, not `api`; the workspace's own `package.json` is not read | `MoreCalls` |
+| extra: `run-s` patterns | `run-s unit:*` (one `:` part) and `unit:**` (any) run the scripts they match, as npm-run-all does | `MoreCalls` |
+| extra: large configs | Value ends come from one pass (each depth's commas and closing brackets, walked forward once), and the counted strings from a running sum: linear. A 100 KB nested config is read in well under a second (224 KB with a config key at every level: 0.04 s) | `LargeConfig` |
+
+The follow-up test classes now borrow the round 3 and 4 helpers instead of inheriting their tests, which had made each class rerun those tests (135 runs; now 27 tests, none weaker).
+
 The other side stays tested: `start`, `dev`, `lint`, `build`, coverage and entry paths, and scripts no test script calls, do not count (`MissedKeys`, `CalledScripts`, `NestedValues`, and `ConfigKeys` in `tests/test_f4_round4.py`). Smoke: not run; nothing here changes `commands/flok.md` or the form of a round.
 
 **CI** (GitHub Actions, 7adc669, the code change): 559 tests on Python 3.9 (ubuntu-24.04) and 3.x (ubuntu-latest), OK, one skip (the F3 letter-case test, by design on Linux).

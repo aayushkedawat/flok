@@ -122,6 +122,9 @@ CONFIG_KEY = re.compile(r"^(\w*setup\w*|\w*Setup\w*|\w*[Tt]eardown\w*|\w*[Cc]onf
 # npm-run-all's run-s and run-p.
 RUN_ALL = ("run-s", "run-p", "npm-run-all")
 SHELL_OPERATOR = re.compile(r"&&|\|\||[;|&()]")
+OPERATOR_TOKEN = re.compile(r"[();<>|&]+")
+# Options of npm, yarn and pnpm that take the next word as their value.
+RUNNER_VALUE_FLAGS = ("-w", "--workspace", "--prefix", "-C", "--dir", "--filter", "-F", "--cwd")
 CONFIG_FILE_KEY = re.compile(r"(?:^|[{,\s])['\"]?([A-Za-z_]\w*)['\"]?\s*:(?!:)")
 EXTENSION = re.compile(r"\.(?:[cm]?[jt]sx?|json|ya?ml|env|cfg|ini|toml)$")
 
@@ -492,7 +495,8 @@ def named_by_config(project):
                 continue
             seen.add(name)
             for called in called_scripts(scripts[name]):
-                wanted += [called, "pre" + called, "post" + called]
+                for script in matching_scripts(called, scripts):
+                    wanted += [script, "pre" + script, "post" + script]
             for word in script_words(scripts[name]):
                 value = word.split("=", 1)[1] if word.startswith("-") and "=" in word else word
                 if not value.startswith("-") and ("/" in value or EXTENSION.search(value)):
@@ -520,80 +524,145 @@ def named_by_config(project):
         if match.group(1) == "jest":
             root = re.search(r"\brootDir\s*:\s*['\"`]([^'\"`]+)['\"`]", text)
             base = project / (root.group(1) if root else ".")
-        for key in CONFIG_FILE_KEY.finditer(text):
-            if not CONFIG_KEY.match(key.group(1)):
-                continue
-            segment = value_at(text, key.end())
-            for quoted in re.findall(r"['\"`]([^'\"`\s]+)['\"`]", segment):
-                path = config_file(project, base, quoted)
-                if path:
-                    found.add(path)
+        for quoted in config_strings(text):
+            path = config_file(project, base, quoted)
+            if path:
+                found.add(path)
     return found
 
 
 def script_words(command):
-    """A package.json script's words, its shell operators set apart. An
-    unmatched quote falls back to a plain split: never a crash."""
-    command = SHELL_OPERATOR.sub(lambda m: " %s " % m.group(0), command)
+    """A package.json script's words, quotes read first and shell operators
+    set apart. An unmatched quote falls back to a plain split: never a crash."""
     try:
-        return shlex.split(command, posix=True)
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        return list(lexer)
     except ValueError:
-        return command.split()
+        return SHELL_OPERATOR.sub(lambda m: " %s " % m.group(0), command).split()
 
 
 def called_scripts(command):
     """The package.json scripts a script runs: npm run [flags] x, yarn [run]
-    x, pnpm [run] x, run-s/run-p/npm-run-all x y, npm test."""
+    x, pnpm [run] x, run-s/run-p/npm-run-all x y (patterns kept), npm test."""
     words, found = script_words(command), []
     for i, word in enumerate(words):
         rest = words[i + 1:]
         if word in RUN_ALL:
             for item in rest:
-                if SHELL_OPERATOR.fullmatch(item):
+                if OPERATOR_TOKEN.fullmatch(item):
                     break
                 if not item.startswith("-"):
                     found.append(item)
             continue
         if word not in ("npm", "yarn", "pnpm"):
             continue
-        rest = [w for w in rest if not w.startswith("-")]
-        if not rest or SHELL_OPERATOR.fullmatch(rest[0]):
+        names, skip = [], False
+        for item in rest:
+            if OPERATOR_TOKEN.fullmatch(item):
+                break
+            if skip:
+                skip = False
+            elif item in RUNNER_VALUE_FLAGS:
+                skip = True
+            elif not item.startswith("-"):
+                names.append(item)
+        if not names:
             continue
-        if rest[0] in ("run", "run-script"):
-            if len(rest) > 1 and not SHELL_OPERATOR.fullmatch(rest[1]):
-                found.append(rest[1])
-        elif rest[0] in ("test", "t"):
+        if names[0] in ("run", "run-script"):
+            if len(names) > 1:
+                found.append(names[1])
+        elif names[0] in ("test", "t"):
             found.append("test")
         elif word != "npm":
-            found.append(rest[0])
+            found.append(names[0])
     return found
 
 
-def value_at(text, start):
-    """The text of the value that begins at `start` in a JS config, up to the
-    comma or closing bracket that ends it at its own depth. Strings and
-    nested brackets are kept whole."""
-    depth, i, quote = 0, start, None
-    while i < len(text):
+def matching_scripts(name, scripts):
+    """A called name, or the scripts an npm-run-all pattern names: * within
+    one :-separated part, ** across them."""
+    if "*" not in name:
+        return [name]
+    pattern = re.escape(name).replace(r"\*\*", ".*").replace(r"\*", "[^:]*")
+    return [k for k in scripts if re.fullmatch(pattern, k)]
+
+
+def scan_js(text):
+    """One pass over a JS config: (code, in_string, depth, ends). code is the
+    text with comments outside strings blanked; in_string marks string
+    characters; depth[i] is the bracket depth at i; ends[d] lists, in order,
+    the commas and closing brackets that end a value at depth d."""
+    n = len(text)
+    code, in_string, depth, ends = list(text), bytearray(n + 1), [0] * (n + 1), {}
+    level, i, quote = 0, 0, None
+    while i < n:
         ch = text[i]
+        depth[i] = level
         if quote:
-            if ch == "\\":
+            in_string[i] = 1
+            if ch == "\\" and i + 1 < n:
+                in_string[i + 1], depth[i + 1] = 1, level
                 i += 2
                 continue
             if ch == quote:
                 quote = None
+        elif text.startswith("//", i) or text.startswith("/*", i):
+            if text[i + 1] == "/":
+                stop = text.find("\n", i)
+                stop = n if stop < 0 else stop
+            else:
+                stop = text.find("*/", i + 2)
+                stop = n if stop < 0 else stop + 2
+            for k in range(i, stop):
+                if code[k] != "\n":
+                    code[k] = " "
+                depth[k] = level
+            i = stop
+            continue
         elif ch in "'\"`":
             quote = ch
+            in_string[i] = 1
         elif ch in "{[(":
-            depth += 1
+            level += 1
         elif ch in "}])":
-            if depth == 0:
-                break
-            depth -= 1
-        elif ch == "," and depth == 0:
-            break
+            ends.setdefault(level, []).append(i)
+            level = max(level - 1, 0)
+        elif ch == ",":
+            ends.setdefault(level, []).append(i)
         i += 1
-    return text[start:i]
+    depth[n] = level
+    return "".join(code), in_string, depth, ends
+
+
+def config_strings(text):
+    """The quoted strings in the values of runner configuration keys of a JS
+    config, comments left out. Linear in the size of the text."""
+    code, in_string, depth, ends = scan_js(text)
+    cover, at = [0] * (len(code) + 1), {}
+    for key in CONFIG_FILE_KEY.finditer(code):
+        start = key.start(1)
+        if in_string[start] and code[start - 1] not in "'\"`":
+            continue  # a word inside a longer string
+        if not CONFIG_KEY.match(key.group(1)):
+            continue
+        begin = key.end()
+        level = depth[begin]
+        stops = ends.get(level, [])
+        k = at.get(level, 0)
+        while k < len(stops) and stops[k] < begin:
+            k += 1
+        at[level] = k
+        cover[begin] += 1
+        cover[stops[k] if k < len(stops) else len(code)] -= 1
+    found, running, last = [], 0, 0
+    for match in re.finditer(r"['\"`]([^'\"`\s]+)['\"`]", code):
+        for k in range(last, match.start() + 1):
+            running += cover[k]
+        last = match.start() + 1
+        if running > 0:
+            found.append(match.group(1))
+    return found
 
 
 def strings(value):

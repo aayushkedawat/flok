@@ -75,6 +75,7 @@ Exit codes:
      profile included. Nothing was locked.
 """
 import argparse
+import contextlib
 import datetime
 import hashlib
 import json
@@ -180,7 +181,7 @@ class Task:
         tree = self.tree_now()
         message = SNAPSHOT_MESSAGE + ("\n\n" + json.dumps(record, sort_keys=True) if record is not None else "")
         commit = worktrees.line(self.top, "commit-tree", tree, "-m", message)
-        worktrees.git(self.top, "update-ref", self.refs + name, commit)
+        worktrees.flok_ref(self.top, self.refs + name, commit)
         return tree
 
     def snapshot_record(self, name):
@@ -1013,11 +1014,15 @@ def unlock(task, args):
     lock = task.read(task.lock_file)
     if not lock:
         return {"result": "unlocked", "already": True}, 0
+    if task.top is not None:
+        worktrees.flok_ref(task.top, task.refs + "base", check_only=True)
     n = 1 + len(list(task.folder.glob("unlocked-*.json")))
     task.write(task.folder / ("unlocked-%d.json" % n), dict(lock, unlocked_at=now()))
     task.lock_file.unlink()
     if task.top is not None:
-        worktrees.maybe(task.top, "update-ref", "-d", task.refs + "base")
+        # Optional: under a guard that locks packed-refs a ref cannot be deleted; the next run overwrites it.
+        with contextlib.suppress(worktrees.GitError):
+            worktrees.flok_ref(task.top, task.refs + "base")
     return {"result": "unlocked", "test": lock["test"], "kept_as": str(task.folder / ("unlocked-%d.json" % n))}, 0
 
 
@@ -1048,7 +1053,10 @@ def main(argv):
     try:
         if not task_dir.is_dir():
             raise Stop(CANNOT, "no task folder at %s" % task_dir)
-        result, code = COMMANDS[args.command](Task(project, task_dir), args)
+        task = Task(project, task_dir)
+        if task.top is not None and args.command != "status":  # before anything changes
+            worktrees.flok_refs_safe(task.top, task.refs)
+        result, code = COMMANDS[args.command](task, args)
     except Stop as error:
         print("flok repro: %s" % error, file=sys.stderr)
         return error.code

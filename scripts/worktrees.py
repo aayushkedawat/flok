@@ -90,6 +90,10 @@ class GitError(Exception):
     pass
 
 
+class SymbolicRef(GitError):
+    pass
+
+
 def disk_full(error, place=None):
     """With `place`, also if hardly anything is free there: git does not always
     say why it could not write."""
@@ -132,6 +136,95 @@ def git(cwd, *args, **options):
 
 def line(cwd, *args, **options):
     return os.fsdecode(git(cwd, *args, **options)).strip("\n")
+
+
+FLOK_REFS = "refs/flok/"
+
+
+def git_dirs(top):
+    """The git folder and, in a linked worktree, the common one, where refs/flok/ lives."""
+    found = []
+    for option in ("--git-common-dir", "--git-dir"):
+        place = maybe(top, "rev-parse", option)
+        if place:
+            place = os.path.join(str(top), place)
+            if place not in found:
+                found.append(place)
+    return found
+
+
+def linked_part(top, ref):
+    """The first symbolic link from refs/flok/ (itself included) down to `ref`,
+    or None. A reftable repo keeps no ref in a file, so there is none to find."""
+    if maybe(top, "rev-parse", "--show-ref-format") == "reftable":
+        return None
+    parts = ref.rstrip("/").split("/")
+    for place in git_dirs(top):
+        for depth in range(2, len(parts) + 1):
+            path = os.path.join(place, *parts[:depth])
+            if os.path.islink(path):
+                return path
+    return None
+
+
+def ref_problem(top, ref):
+    """Why flok must not set, delete or list `ref`, or None."""
+    if not ref.startswith(FLOK_REFS):
+        return "%s is not under refs/flok/; flok sets no other ref" % ref
+    link = linked_part(top, ref)
+    if link:
+        return ("%s is a symbolic link (to %s), and flok keeps only plain folders and refs under refs/flok/: "
+                "through it, git would change refs elsewhere" % (link, os.readlink(link)))
+    target = maybe(top, "symbolic-ref", "-q", ref.rstrip("/")) if not ref.endswith("/") else ""
+    if target:
+        return ("%s is a symbolic ref to %s, and flok keeps only plain refs under refs/flok/"
+                % (ref, target))
+    return None
+
+
+def flok_refs_safe(top, prefix):
+    """Before a command changes anything: the folders from refs/flok/ down to
+    `prefix`, and every ref under it, are plain. The refs it lists are those
+    git lists and the files in each git folder, so a symbolic ref to a
+    branch that does not exist is found too."""
+    problem = ref_problem(top, prefix)
+    names = set()
+    if problem is None:
+        names.update(maybe(top, "for-each-ref", "--format=%(refname)", prefix).split())
+        for place in git_dirs(top):
+            folder = os.path.join(place, *prefix.rstrip("/").split("/"))
+            for here, folders, files in os.walk(folder):
+                names.update("%s/%s" % (os.path.relpath(here, place).replace(os.sep, "/"), name)
+                             for name in files + [d for d in folders if os.path.islink(os.path.join(here, d))])
+        problem = next(filter(None, (ref_problem(top, name) for name in sorted(names))), None)
+    if problem:
+        raise SymbolicRef("%s. Nothing was changed. If you did not make it, look at how it got there, then "
+                          "remove it (a link with rm, a symbolic ref with git symbolic-ref --delete)." % problem)
+
+
+def flok_ref(top, ref, commit=None, check_only=False):
+    """Point a ref under refs/flok/ at `commit`, or delete it when `commit` is
+    None, or with `check_only` only make sure it may be. Never through a
+    symbolic ref or a symbolic link: those are refused, and --no-deref keeps
+    git from following a symbolic ref that appears in between. Every command
+    runs flok_refs_safe first; this is the check at the moment of change."""
+    problem = ref_problem(top, ref)
+    if problem:
+        raise SymbolicRef("%s. It appeared while this command ran, after flok had checked every ref at the "
+                          "start, so flok stopped before changing it; what the command did before this point "
+                          "stays, and `status` shows where things are." % problem)
+    if check_only:
+        return
+    if commit is None:
+        git(top, "update-ref", "--no-deref", "-d", ref)
+    else:
+        git(top, "update-ref", "--no-deref", ref, commit)
+
+
+def flok_refs(top, prefix):
+    """The refs under `prefix`, listed only once flok_refs_safe passed."""
+    flok_refs_safe(top, prefix)
+    return line(top, "for-each-ref", "--format=%(refname)", prefix).split()
 
 
 def maybe(cwd, *args):
@@ -461,7 +554,7 @@ class Wave(object):
         """Keep a tree from being garbage collected, under refs/flok/."""
         commit = line(self.top, "commit-tree", tree, "-m", "flok snapshot: do not push",
                       *(["-p", parent] if parent else []))
-        git(self.top, "update-ref", self.refs + name, commit)
+        flok_ref(self.top, self.refs + name, commit)
         return commit
 
     def main_tree(self):
@@ -777,7 +870,7 @@ def prepare(wave, numbers, mode):
                                          "does not carry that. No coder was started. Run the tasks one at a time "
                                          "in the main tree." % (task.number, local))
     commit = wave.hold("main", base, maybe(wave.top, "rev-parse", "-q", "--verify", "HEAD") or None)
-    git(wave.top, "update-ref", wave.refs + "base", commit)
+    flok_ref(wave.top, wave.refs + "base", commit)
     step("snapshot")
     if mode == "worktrees":
         flagged = [f for f in hidden(wave) if any(
@@ -963,6 +1056,7 @@ class Elsewhere(object):
             if os.path.isdir(str(place)):
                 self.commits.add(maybe(place, "rev-parse", "-q", "--verify", "HEAD"))
                 self.commits.update(sha for when, sha, _ in head_log(place) if when >= since)
+        flok_refs_safe(self.top, wave.refs)
         self.commits.update(maybe(self.top, "for-each-ref", "--format=%(objectname)", wave.refs).split())
         self.commits.discard("")
 
@@ -1461,10 +1555,10 @@ def remove(wave):
             (wave.folder / ("install-t%d.log" % number)).unlink()
     left = wave.data.get("open")  # then what it takes to settle that stays
     if wave.top is not None:
-        for ref in line(wave.top, "for-each-ref", "--format=%(refname)", wave.refs).split():
+        for ref in flok_refs(wave.top, wave.refs):
             if left and ref == wave.refs + "main":
                 continue
-            git(wave.top, "update-ref", "-d", ref)
+            flok_ref(wave.top, ref)
     step("refs removed")
     if left:
         wave.save(phase="unresolved", tasks=[])
@@ -1631,6 +1725,8 @@ def main(argv):
         except OSError:
             raise Stop(WRONG, "another worktrees.py command is running for this project; wait for it")
         wave = Wave(args.project, args.task_dir)
+        if wave.top is not None:  # every ref this command may touch, before it changes anything
+            flok_refs_safe(wave.top, wave.refs)
         if args.command == "start":
             return start(wave, args.tasks, args.in_place)
         if args.command == "check":

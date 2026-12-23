@@ -58,6 +58,21 @@ def shell_patterns(p):
             yield name, pattern
 
 
+def covers(glob, entry):
+    """True if the pack's path glob holds every path the entry holds.
+
+    The same glob, or a glob dir/** over an entry under dir/. A bare ** does
+    not reach names that start with a dot (agentkit's guard reads it so).
+    """
+    if glob == entry:
+        return True
+    if glob == "**":
+        return not any(part.startswith(".") for part in entry.split("/"))
+    if glob.endswith("/**"):
+        return entry.startswith(glob[:-2]) and ".." not in entry
+    return False
+
+
 def allows(pattern, command):
     """True if the shell pattern, with * matching anything, matches the command."""
     rx = "".join(".*" if ch == "*" else re.escape(ch) for ch in pattern)
@@ -94,10 +109,23 @@ class Manifest(unittest.TestCase):
         p = pack()
         top = p["permissions"]
         for agent in p["agents"]:
-            for kind in ("read", "write", "shell"):
+            for kind in ("read", "write"):
                 for entry in agent["permissions"][kind]:
                     with self.subTest(agent=agent["name"], kind=kind, entry=entry):
-                        self.assertIn(entry, top[kind])
+                        self.assertTrue(any(covers(g, entry) for g in top[kind]), entry)
+            for entry in agent["permissions"]["shell"]:
+                with self.subTest(agent=agent["name"], kind="shell", entry=entry):
+                    self.assertIn(entry, top["shell"])
+
+    def test_3_covers_both_sides(self):
+        self.assertTrue(covers(".context/**", ".context/tasks/**"))
+        self.assertTrue(covers("**", "src/**"))
+        self.assertTrue(covers(".git/refs/flok/**", ".git/refs/flok/**"))
+        self.assertFalse(covers("**", ".git/objects/**"))
+        self.assertFalse(covers("**", ".context/tasks/**"))
+        self.assertFalse(covers(".context/tasks/**", ".context/**"))
+        self.assertFalse(covers(".git/refs/flok/**", ".git/refs/**"))
+        self.assertFalse(covers(".context/**", ".contextual/**"))
 
     def test_4_nothing_goes_out(self):
         for name, block in blocks(pack()):

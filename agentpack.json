@@ -1,0 +1,352 @@
+{
+  "packFormat": 1,
+  "id": "flok",
+  "name": "flok",
+  "version": "0.2.0-alpha.1",
+  "kind": "crew",
+  "description": "Runs flok under agentkit's guard: the /flok command as the entry, seven specialists, no network, no push, no gh.",
+  "author": "Aayush Kedawat",
+  "entry": {
+    "type": "command",
+    "path": "commands/flok.md"
+  },
+  "agents": [
+    {
+      "name": "flok-product-manager",
+      "path": "agents/flok-product-manager.md",
+      "model": "inherit",
+      "role": "Turns a brief into a PRD draft. Not used in fix mode",
+      "permissions": {
+        "read": [
+          "**",
+          ".context/**",
+          ".flok/**"
+        ],
+        "write": [
+          ".context/tasks/**"
+        ],
+        "shell": [],
+        "network": [],
+        "mcp": [],
+        "untrustedInput": true,
+        "privateData": false,
+        "sendsOut": false
+      }
+    },
+    {
+      "name": "flok-architect",
+      "path": "agents/flok-architect.md",
+      "model": "inherit",
+      "role": "Design and task breakdown from the approved PRD. Not used in fix mode",
+      "permissions": {
+        "read": [
+          "**",
+          ".context/**",
+          ".flok/**"
+        ],
+        "write": [
+          ".context/tasks/**"
+        ],
+        "shell": [
+          "git status",
+          "git status *",
+          "git diff",
+          "git diff *",
+          "git log *",
+          "git show *",
+          "git rev-parse *",
+          "git ls-files *",
+          "ls",
+          "ls *",
+          "grep *",
+          "rg *",
+          "shasum -a 256 *",
+          "date",
+          "date *",
+          "mkdir -p .context/*"
+        ],
+        "network": [],
+        "mcp": [],
+        "untrustedInput": true,
+        "privateData": false,
+        "sendsOut": false
+      }
+    },
+    {
+      "name": "flok-coder",
+      "path": "agents/flok-coder.md",
+      "model": "inherit",
+      "role": "Implements a task, or the smallest fix that makes the locked test pass",
+      "permissions": {
+        "read": [
+          "**",
+          ".context/**",
+          ".flok/**"
+        ],
+        "write": [
+          "**",
+          ".git/objects/**",
+          ".git/refs/flok/**"
+        ],
+        "shell": [
+          "git status",
+          "git status *",
+          "git diff",
+          "git diff *",
+          "git log *",
+          "git show *",
+          "git rev-parse *",
+          "git ls-files *",
+          "ls",
+          "ls *",
+          "grep *",
+          "rg *",
+          "shasum -a 256 *",
+          "date",
+          "date *",
+          "mkdir -p .context/*",
+          "npm test",
+          "npm test *",
+          "npm run build",
+          "npm run build *",
+          "npm run lint",
+          "npm run lint *",
+          "npx jest *",
+          "npx tsc *"
+        ],
+        "network": [],
+        "mcp": [],
+        "untrustedInput": true,
+        "privateData": false,
+        "sendsOut": false
+      }
+    },
+    {
+      "name": "flok-tester",
+      "path": "agents/flok-tester.md",
+      "model": "inherit",
+      "role": "Writes and runs tests; in fix mode the one test that reproduces the bug",
+      "permissions": {
+        "read": [
+          "**",
+          ".context/**",
+          ".flok/**"
+        ],
+        "write": [
+          "**",
+          ".git/objects/**",
+          ".git/refs/flok/**"
+        ],
+        "shell": [
+          "git status",
+          "git status *",
+          "git diff",
+          "git diff *",
+          "git log *",
+          "git show *",
+          "git rev-parse *",
+          "git ls-files *",
+          "ls",
+          "ls *",
+          "grep *",
+          "rg *",
+          "shasum -a 256 *",
+          "date",
+          "date *",
+          "mkdir -p .context/*",
+          "npm test",
+          "npm test *",
+          "npm run build",
+          "npm run build *",
+          "npm run lint",
+          "npm run lint *",
+          "npx jest *",
+          "npx tsc *"
+        ],
+        "network": [],
+        "mcp": [],
+        "untrustedInput": true,
+        "privateData": false,
+        "sendsOut": false
+      }
+    },
+    {
+      "name": "flok-reviewer",
+      "path": "agents/flok-reviewer.md",
+      "model": "inherit",
+      "role": "Reviews the change against the brief or bug, read only",
+      "permissions": {
+        "read": [
+          "**",
+          ".context/**",
+          ".flok/**"
+        ],
+        "write": [],
+        "shell": [
+          "git status",
+          "git status *",
+          "git diff",
+          "git diff *",
+          "git log *",
+          "git show *",
+          "git rev-parse *",
+          "git ls-files *",
+          "ls",
+          "ls *",
+          "grep *",
+          "rg *",
+          "shasum -a 256 *",
+          "date",
+          "date *",
+          "mkdir -p .context/*"
+        ],
+        "network": [],
+        "mcp": [],
+        "untrustedInput": true,
+        "privateData": false,
+        "sendsOut": false
+      }
+    },
+    {
+      "name": "flok-security",
+      "path": "agents/flok-security.md",
+      "model": "sonnet",
+      "role": "Security pass over the change from the pattern scan's hits, read only",
+      "permissions": {
+        "read": [
+          "**",
+          ".context/**",
+          ".flok/**"
+        ],
+        "write": [],
+        "shell": [],
+        "network": [],
+        "mcp": [],
+        "untrustedInput": true,
+        "privateData": false,
+        "sendsOut": false
+      }
+    },
+    {
+      "name": "flok-github-expert",
+      "path": "agents/flok-github-expert.md",
+      "model": "inherit",
+      "role": "Branch, commit and pull request after approval. Has no push or gh here",
+      "permissions": {
+        "read": [
+          "**",
+          ".context/**",
+          ".flok/**"
+        ],
+        "write": [],
+        "shell": [
+          "git status",
+          "git status *",
+          "git diff",
+          "git diff *",
+          "git log *",
+          "git show *",
+          "git rev-parse *",
+          "git ls-files *",
+          "ls",
+          "ls *",
+          "grep *",
+          "rg *",
+          "shasum -a 256 *",
+          "date",
+          "date *",
+          "mkdir -p .context/*"
+        ],
+        "network": [],
+        "mcp": [],
+        "untrustedInput": true,
+        "privateData": false,
+        "sendsOut": false
+      }
+    }
+  ],
+  "io": {
+    "inputs": [
+      {
+        "name": "bug",
+        "schema": "text"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "task",
+        "schema": "status.json",
+        "file": "status.json"
+      }
+    ]
+  },
+  "permissions": {
+    "read": [
+      "**",
+      ".context/**",
+      ".flok/**"
+    ],
+    "write": [
+      "**",
+      ".context/**",
+      ".flok/**",
+      ".git/objects/**",
+      ".git/refs/flok/**"
+    ],
+    "shell": [
+      "python3 */scripts/repro.py *",
+      "python3 */scripts/run_checks.py *",
+      "python3 */scripts/security_scan.py *",
+      "python3 */scripts/review_gate.py *",
+      "python3 */scripts/detect_profile.py *",
+      "python3 */scripts/tasks.py *",
+      "git status",
+      "git status *",
+      "git diff",
+      "git diff *",
+      "git log *",
+      "git show *",
+      "git rev-parse *",
+      "git ls-files *",
+      "ls",
+      "ls *",
+      "grep *",
+      "rg *",
+      "shasum -a 256 *",
+      "date",
+      "date *",
+      "mkdir -p .context/*",
+      "npm test",
+      "npm test *",
+      "npm run build",
+      "npm run build *",
+      "npm run lint",
+      "npm run lint *",
+      "npx jest *",
+      "npx tsc *"
+    ],
+    "network": [],
+    "mcp": [],
+    "untrustedInput": true,
+    "privateData": false,
+    "sendsOut": false
+  },
+  "limits": {
+    "maxRuntimeSeconds": 5400,
+    "maxCostUsd": 15
+  },
+  "evals": {
+    "path": "evals",
+    "minCasesPerAgent": 3
+  },
+  "requires": {
+    "agentkit": ">=0.1.0",
+    "env": []
+  },
+  "gates": [
+    {
+      "after": "review",
+      "reason": "Ship needs the developer's word; a guarded run stops here"
+    }
+  ]
+}

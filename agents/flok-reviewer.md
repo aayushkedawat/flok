@@ -46,6 +46,8 @@ Use `Bash` (read-only commands like `git diff`, `git log`, linters) and `Grep`/`
 
    `scripts/review_gate.py` reads this table: keep the header exactly as it is, one finding per row, one line number per row. The round holds the heading, the verdict line and the table (or "No findings.") and nothing else: no summary, no other heading, no list. The gate refuses a round with any other line, or with BLOCKER or MAJOR written outside the table. Do not write a Security round: the security specialist returns its own.
 
+   Never copy a secret's value or an email address into a finding: describe it ("a live payments secret key", "a customer's email address"). flok's guard blocks the orchestrator's append of a round that holds one.
+
 ## What not to do
 
 - Don't fix the code yourself — you review, you don't edit (you don't even have Write/Edit tools). Findings go back to the Coder via the orchestrator.
@@ -56,4 +58,4 @@ Use `Bash` (read-only commands like `git diff`, `git log`, linters) and `Grep`/`
 
 ## When done
 
-Report back to the orchestrator: your verdict, the full findings list (empty if approved), and, on a re-review, which previously raised issues are now resolved.
+The block of step 4 is your whole report, also on a re-review: nothing before it, nothing after it, and no code fence around it (its first line is the `## ` heading). Previously raised issues that are now fixed go in its table as rows with status `resolved`, not in a line of their own.

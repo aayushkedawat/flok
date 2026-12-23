@@ -165,7 +165,7 @@ def git(directory, *args):
     return proc.stdout.strip()
 
 
-# The same as scripts/repository.py, word for word (the guard imports only the
+# The same as scripts/tasks.py, word for word (the guard imports only the
 # standard library; tests/test_guarded_run.py checks the two are the same).
 def is_repository_entry(git):
     """True if `git` (a path ending in .git) is one git takes for a repository:

@@ -70,7 +70,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tasks as breakdown  # noqa: E402
-from repository import in_repository  # noqa: E402
 
 OK, REFUSED, WRONG, NOT_HERE = range(4)
 # The Bash tool stops a call after at most 600 seconds.
@@ -152,7 +151,7 @@ def toplevel(project):
     try:
         return Path(line(project, "rev-parse", "--show-toplevel")), line(project, "rev-parse", "--show-prefix")
     except GitError:
-        if in_repository(project):
+        if breakdown.in_repository(project):
             raise
         return None, ""
 

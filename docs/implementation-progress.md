@@ -179,6 +179,14 @@ Gaps in `runner_config` and the email exception that were caught by the wider ma
 | extra: `run-s` patterns | `run-s unit:*` (one `:` part) and `unit:**` (any) run the scripts they match, as npm-run-all does | `MoreCalls` |
 | extra: large configs | Value ends come from one pass (each depth's commas and closing brackets, walked forward once), and the counted strings from a running sum: linear. A 100 KB nested config is read in well under a second (224 KB with a config key at every level: 0.04 s) | `LargeConfig` |
 
+**After the last review of PR #6** (tests first, 81582f0: every new test failed on 4b0f95f, 108 of the property test's 174 cases missed something main finds):
+
+- The config scan ends ' and " strings at the end of a line, skips the character after a backslash outside a string, and reads a regex literal after `( , = : [ ! & | ? { } ;` or `return`. Nothing else is special-cased.
+- If the scan ends inside a string, comment, template or regex, or misses a key the plain text search finds (a commented-out key, for one), the file is also read the way 5f11dfb read it: a false alarm is possible, a silent miss is not. In the property test, 39 of 174 cases fell back, all because of a regex after `=>`, which is not in the list; none missed anything.
+- Test scripts are split without `#` comments: `echo a#b && node tools/e.js` counts `tools/e.js`.
+- `NothingMainFindsIsMissed` puts lines like `u.replace(/\/*$/, '')`, `/'/g`, `/['"]/`, `<p>Don't</p>`, `/^https?:\/\//` (on their own lines and on the key's line) before three real-looking jest and vite configs and checks that every string main's reading finds in a configuration key is still found. The `Comments` fixture lost its commented-out key, which now falls back by rule and has its own test.
+- Limit, in `docs/orchestrator.md`: the scan knows strings, comments, regex literals and brackets but not all of JavaScript; in doubt it also reads the plain way, which can stop a fix with exit 5 but does not miss a key.
+
 The follow-up test classes now borrow the round 3 and 4 helpers instead of inheriting their tests, which had made each class rerun those tests (135 runs; now 27 tests, none weaker).
 
 The other side stays tested: `start`, `dev`, `lint`, `build`, coverage and entry paths, and scripts no test script calls, do not count (`MissedKeys`, `CalledScripts`, `NestedValues`, and `ConfigKeys` in `tests/test_f4_round4.py`). Smoke: not run; nothing here changes `commands/flok.md` or the form of a round.

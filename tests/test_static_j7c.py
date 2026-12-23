@@ -626,3 +626,50 @@ class ReadmeIsTrueToday(unittest.TestCase):
         for words in ("not released yet", "refuses", "`hooks/`", "Once it is", "worktrees.py",
                       "feature"):
             self.assertIn(words, body)
+
+
+class ReviewerReplyIsTheBlock(test_review_gate.Gate):
+    """flok-reviewer.md says one thing about what to return, and the block it shows passes the gate."""
+
+    def setUp(self):
+        super().setUp()
+        self.agent = (ROOT / "agents" / "flok-reviewer.md").read_text(encoding="utf-8")
+
+    def example(self, verdict, round_no, status="open", rows=True):
+        step = self.agent[self.agent.index("4. Return"):self.agent.index("## What not to do")]
+        block = step[step.index("```\n") + 4:step.index("\n   ```", step.index("```\n") + 4)]
+        lines = [l[3:] if l.startswith("   ") else l for l in block.splitlines()]
+        text = "\n".join(lines).replace("<date>", "2026-12-21").replace("<n>", str(round_no))
+        text = text.replace("approved | changes_requested", verdict)
+        if not rows:
+            head = text[:text.index("| Severity")]
+            text = head + "No findings."
+        else:
+            text = text.replace("| open |", "| %s |" % status)
+        return text + "\n\n---\n\n"
+
+    def test_one_instruction_on_what_to_return(self):
+        self.assertEqual(self.agent.count("Return exactly this block"), 1)
+        self.assertNotIn("Report back", self.agent)
+        done = self.agent[self.agent.index("## When done"):]
+        for words in ("whole report", "re-review", "code fence", "`resolved`"):
+            self.assertIn(words, done)
+
+    def test_no_secret_or_email_in_a_finding(self):
+        self.assertIn("Never copy a secret's value or an email address into a finding", self.agent)
+
+    def test_a_first_review_from_the_example_passes(self):
+        self.passes(self.example("approved", 1, rows=False), test_review_gate.security())
+
+    def test_a_first_review_with_the_example_row_is_read_and_blocks(self):
+        self.blocks(self.example("changes_requested", 1), test_review_gate.security(), says=("orders.service.ts",))
+
+    def test_a_re_review_from_the_example_passes(self):
+        self.scans([], [])
+        self.passes(self.example("changes_requested", 1), test_review_gate.security(),
+                    self.example("approved", 2, status="resolved"), test_review_gate.security(round_no=2, scan=2))
+
+    def test_an_extra_line_after_the_block_is_refused(self):
+        self.log(self.example("approved", 1, rows=False).replace(
+            "\n\n---", "\n\nPreviously raised issues now resolved: none.\n\n---"), test_review_gate.security())
+        self.assertEqual(self.gate().returncode, 2)

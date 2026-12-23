@@ -124,7 +124,7 @@ A second reviewer found B1–B3 closed for their probes, and eight more points. 
 
 **Existing tests changed, agreed by the coordinating session under Aayush's delegation** (4228b3d, alone in its commit; none is weaker): the `repro.py` cases of `cases-f4.json` and `test_guard_f4.py` name flok's own `scripts/repro.py` (`{{PLUGIN}}`) in a fix task (`setup.fix`), since only that is refused now. In `tests/test_f4_review_fixes.py`, the `repro.py` probes use the real plugin path, a round out of form is refused as unreadable (exit 2, not 1), and a runner configuration change makes `verify` exit 5, not 0.
 
-**Tests first** (c5b5f36): BEFORE_COUNTS
+**Tests first** (c5b5f36): against the code at c148bcc, `tests/test_f4_round3.py` and the two files with agreed changes gave 104 tests, 54 failures and 1 error, all in tests of this round. The setup-failure and skipped-test tests guard rules that were already there, so they passed on the old code; each of the three judge tests was then run with its rule deleted and failed. Two of the new tests were corrected while writing the code (df29dab): the pytest case's name, and the stack-frame test now uses the thrown-error report.
 
 | Point | What changed | Tests |
 | --- | --- | --- |
@@ -137,9 +137,9 @@ A second reviewer found B1–B3 closed for their probes, and eight more points. 
 | 7 judge rules | `--expect` text only in the failure's stack frames is not a reproduction (a thrown error is not named by its stack); tests for the setup-failure and skipped rules. Each of the three tests was run with its rule deleted and failed | `JudgeRules` |
 | 8 shell tampering | Not chased. `rm`, `rmdir`, `mv` of `.context/` or `.flok/` or a folder above them and `git clean` without `-n` are refused for everyone; `python -cCODE` counts as inline code. Review mode also compares `HEAD` and `.flok/`. `docs/orchestrator.md` lists what the guard does not stop | `WholeFolders`, `ReviewHeadAndFlok`, `Docs` |
 
-**CI**: CI_LINE
+**CI** (GitHub Actions, 6e25ffb, the last code change): 458 tests on Python 3.9 (ubuntu-24.04) and 3.x (ubuntu-latest), OK, one skip (the F3 letter-case test, by design on Linux). Contract examples ran.
 
-**Smoke**: SMOKE_LINE
+**Smoke** (`tests/smoke_f4.sh`, parts 1 and 2, since `commands/flok.md` and the gate's accepted form changed): **in progress** on 6e25ffb.
 
 ## F3: task file ownership and parallel coders in worktrees
 

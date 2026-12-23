@@ -379,15 +379,27 @@ class Matching(unittest.TestCase):
         self.assertFalse(allows("python3 */scripts/repro.py *", call))
 
 
+# The main session's tools. commands/flok.md names no allowed-tools, so the
+# orchestrator has the session's own; these are the ones its steps use.
+ORCHESTRATOR_TOOLS = {"Read", "Write", "Edit", "Bash", "Agent"}
+WRITE_TOOLS = {"Write", "Edit"}
+
+
+def tools_of(name):
+    return {t.strip() for t in frontmatter(ROOT / "agents" / (name + ".md"))["tools"].split(",")}
+
+
 class FixModeWrites(test_repro.Project):
     """A whole fix task, step by step, with the real scripts in a temp repo.
 
-    Every file a step creates, changes or removes inside the repo (.git
-    included) must be inside the write globs of whoever takes that step: the
+    Each step names who takes it and the tool it takes it with. The tool must
+    be one the writer has (its agent file's tools, or the orchestrator's), and
+    every file the step creates, changes or removes inside the repo (.git
+    included) must be inside the writer's write globs in the manifest: the
     pack's own for the orchestrator and its scripts, the agent's for a
-    specialist. The specialists' steps do what their instructions in agents/
-    say; the scripts' writes are whatever the scripts really write, so a
-    script that starts writing somewhere new fails here.
+    specialist. The scripts' writes are whatever the scripts really write. A
+    specialist without a file tool writes nothing: it returns text, and the
+    orchestrator appends it.
     """
 
     def snapshot(self):
@@ -400,12 +412,12 @@ class FixModeWrites(test_repro.Project):
                     st.st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
         return seen
 
-    def step(self, who, action):
+    def step(self, who, tool, action):
         before = self.snapshot()
         result = action()
         after = self.snapshot()
         written = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
-        self.writes.append((who, sorted(written)))
+        self.writes.append((who, tool, sorted(written)))
         return result
 
     def script(self, path, *args, code=0, env=None):
@@ -425,59 +437,122 @@ class FixModeWrites(test_repro.Project):
         home = self.tmp / "home"
         home.mkdir()
         env = dict(os.environ, HOME=str(home))
-        # Intake (§9 steps 3, 5, 6): the orchestrator writes these itself.
-        self.step("pack", lambda: [self.append(".context/active-task.txt", test_repro.TASK + "\n"),
-                                   self.append(task + "/00-bug.md", "# Bug\n")])
-        self.step("pack", lambda: self.repro("begin"))
-        self.step("flok-tester", lambda: self.write_test())
-        run = self.step("pack", lambda: self.run_repro(expect="Expected: 11"))
+        # Intake (§9 steps 3, 5, 6): the orchestrator writes these with the Write tool.
+        self.step("pack", "Write", lambda: [self.append(".context/active-task.txt", test_repro.TASK + "\n"),
+                                            self.append(task + "/00-bug.md", "# Bug\n")])
+        self.step("pack", "Bash", lambda: self.repro("begin"))
+        self.step("flok-tester", "Write", lambda: self.write_test())
+        run = self.step("pack", "Bash", lambda: self.run_repro(expect="Expected: 11"))
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         anchor = json.loads(run.stdout)["anchor"]
-        self.step("flok-coder", lambda: (self.repo / test_repro.SERVICE).write_text(
+        self.step("flok-coder", "Edit", lambda: (self.repo / test_repro.SERVICE).write_text(
             test_repro.SERVICE_TEXT.replace("items.length - 1", "items.length"), encoding="utf-8"))
         self.runner("jest-passed.json", 0)  # the test's stand-in runner, not a step
-        verify = self.step("pack", lambda: self.repro("verify", "--anchor", anchor))
+        verify = self.step("pack", "Bash", lambda: self.repro("verify", "--anchor", anchor))
         self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
-        self.step("pack", lambda: self.script("scripts/run_checks.py", "--task-dir", task))
+        self.step("pack", "Bash", lambda: self.script("scripts/run_checks.py", "--task-dir", task))
         template = (ROOT / "templates" / "04-review-log.md").read_text(encoding="utf-8").split("\n---\n")[0]
-        self.step("pack", lambda: self.append(log, template + "\n---\n\n"))
-        self.step("pack", lambda: self.script("scripts/security_scan.py", "--task-dir", task))
-        self.step("flok-reviewer", lambda: self.append(log, test_review_gate.reviewer()))
-        self.step("flok-security", lambda: None)  # it returns its block; it writes nothing
-        self.step("pack", lambda: self.append(log, test_review_gate.security()))
-        self.step("pack", lambda: self.script("scripts/review_gate.py", "--task-dir", task))
+        self.step("pack", "Write", lambda: self.append(log, template + "\n---\n\n"))
+        self.step("pack", "Bash", lambda: self.script("scripts/security_scan.py", "--task-dir", task))
+        # §11 steps 3 to 5: both return their rounds; the orchestrator appends them word for word.
+        reviewer = self.step("flok-reviewer", None, lambda: test_review_gate.reviewer())
+        security = self.step("flok-security", None, lambda: test_review_gate.security())
+        self.step("pack", "Edit", lambda: self.append(log, reviewer))
+        self.step("pack", "Edit", lambda: self.append(log, security))
+        text = (self.repo / log).read_text(encoding="utf-8")
+        self.assertTrue(text.endswith(reviewer + security), "the rounds were not appended word for word")
+        self.step("pack", "Bash", lambda: self.script("scripts/review_gate.py", "--task-dir", task))
         digest = hashlib.sha256((self.repo / log).read_bytes()).hexdigest()
         for kind in (["opened"], ["decided", "--decision", "approved"]):
-            self.step("pack", lambda kind=kind: self.script(
+            self.step("pack", "Bash", lambda kind=kind: self.script(
                 "hooks/events.py", kind[0], "--task", test_repro.TASK, "--artifact", "04-review-log.md",
                 "--hash", digest, *kind[1:], env=env))
-        self.step("pack", lambda: self.append(task + "/status.json", "\n"))
+        self.step("pack", "Write", lambda: self.append(task + "/status.json", "\n"))
         return self.writes
 
-    def test_every_write_of_a_fix_task_is_inside_the_manifest(self):
+    def test_every_step_s_writer_tool_and_writes_match_the_manifest(self):
         p = pack()
         globs = {"pack": p["permissions"]["write"]}
         globs.update({a["name"]: a["permissions"]["write"] for a in p["agents"]})
         writes = self.walk()
-        self.assertTrue(any(paths for who, paths in writes if who == "flok-reviewer"))
-        for who, paths in writes:
+        self.assertIn("flok-reviewer", [who for who, _tool, _paths in writes])
+        for who, tool, paths in writes:
+            tools = ORCHESTRATOR_TOOLS if who == "pack" else tools_of(who)
+            with self.subTest(who=who, tool=tool):
+                if tool is None:
+                    self.assertEqual(paths, [], "%s used no tool but wrote %s" % (who, paths))
+                else:
+                    self.assertIn(tool, tools, "%s has no %s tool" % (who, tool))
             for path in paths:
                 with self.subTest(who=who, path=path):
                     self.assertTrue(any(matches(g, path) for g in globs[who]),
                                     "%s writes %s, which its write globs %s do not hold" % (who, path, globs[who]))
 
-    def test_the_reviewer_writes_the_log_and_nothing_else(self):
-        reviewer = {a["name"]: a for a in pack()["agents"]}["flok-reviewer"]
-        self.assertEqual(reviewer["permissions"]["write"], [REVIEW_LOG])
-        text = (ROOT / "agents" / "flok-reviewer.md").read_text(encoding="utf-8")
-        self.assertIn("Append a dated round entry to `04-review-log.md`", text)
-        flok = (ROOT / "commands" / "flok.md").read_text(encoding="utf-8")
-        self.assertIn("`<task dir>` is `.context/tasks/<task folder name>`", flok)
+    def test_an_agent_without_a_file_tool_has_no_write_globs(self):
+        for agent in pack()["agents"]:
+            with self.subTest(agent=agent["name"]):
+                if not tools_of(agent["name"]) & WRITE_TOOLS:
+                    self.assertEqual(agent["permissions"]["write"], [])
+        names = [a["name"] for a in pack()["agents"] if not tools_of(a["name"]) & WRITE_TOOLS]
+        self.assertEqual(sorted(names), ["flok-github-expert", "flok-reviewer", "flok-security"])
 
-    def test_agents_that_write_nothing(self):
-        agents = {a["name"]: a for a in pack()["agents"]}
-        for name in ("flok-security", "flok-github-expert"):
-            self.assertEqual(agents[name]["permissions"]["write"], [], name)
+
+def section(text, start, end):
+    return text[text.index(start):text.index(end, text.index(start))]
+
+
+class ReviewerReturnsItsRound(unittest.TestCase):
+    """The Reviewer returns its round as Security does; the orchestrator appends both."""
+
+    def setUp(self):
+        self.flok = (ROOT / "commands" / "flok.md").read_text(encoding="utf-8")
+        self.agent = (ROOT / "agents" / "flok-reviewer.md").read_text(encoding="utf-8")
+
+    def test_the_reviewer_returns_a_block(self):
+        self.assertIn("Return exactly this block, filled in, and nothing after it", self.agent)
+        self.assertNotIn("Append a dated round entry", self.agent)
+        self.assertIn("nothing else", self.agent)
+        self.assertIn("## <date> — Round <n> — Reviewer", self.agent)
+
+    def test_record_checks_both_blocks_alike_and_appends_them_word_for_word(self):
+        step = section(self.flok, "5. **Record.**", "6. **The gate**")
+        self.assertNotIn("appended its own round", step)
+        for heading in ("`— Round <r> — Reviewer`", "`— Round <r> — Security`"):
+            self.assertIn(heading, step)
+        for words in ("exactly one line starting with `## `", "exactly as it came back", "do not edit"):
+            self.assertIn(words, step)
+        self.assertLess(step.index("the Reviewer's block"), step.index("below it the Security block"))
+
+    def test_the_state_machine_row_appends_both(self):
+        row = [l for l in self.flok.splitlines() if l.startswith("| `review_in_progress` |")][0]
+        self.assertIn("append the Reviewer's round and then the Security round", row)
+
+    def test_the_docs_no_longer_say_the_reviewer_appends(self):
+        doc = (ROOT / "docs" / "orchestrator.md").read_text(encoding="utf-8")
+        self.assertNotIn("the Reviewer, which appends to `04-review-log.md`", doc)
+        self.assertIn("Neither reviewer writes the log", doc)
+
+
+class ReviewerBlockThroughTheGuard(unittest.TestCase):
+    """hooks/guard.py lets the orchestrator append a Reviewer block, and still reads what it appends."""
+
+    make_world = test_guard.GuardCases.make_world
+    run_guard = test_guard.GuardCases.run_guard
+
+    def write(self, content):
+        return self.run_guard({"name": "append the Reviewer's round", "input": {
+            "tool_name": "Edit", "tool_input": {
+                "file_path": "{{REPO}}/.context/tasks/2026-12-19-demo/04-review-log.md",
+                "old_string": "---\n", "new_string": "---\n\n" + content}}})
+
+    def test_the_orchestrator_may_append_it(self):
+        proc = self.write(test_review_gate.reviewer())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_but_not_personal_data_in_it(self):
+        row = "| MINOR | src/a.ts | 3 | Logs someone@example.com | Drop it | open |\n"
+        proc = self.write(test_review_gate.reviewer("changes_requested", row))
+        self.assertEqual(proc.returncode, 2, proc.stderr)
 
 
 class ScriptsTheOrchestratorRuns(unittest.TestCase):
@@ -513,6 +588,35 @@ class ShipStopRejected(unittest.TestCase):
         row = [l for l in self.text.splitlines() if l.startswith("| `review_approved` |")][0]
         for word in ("--decision rejected", "coding_in_progress", "§9 step 14"):
             self.assertIn(word, row)
+
+
+class ShipStopRejectedIsSavedFirst(unittest.TestCase):
+    def setUp(self):
+        self.text = (ROOT / "commands" / "flok.md").read_text(encoding="utf-8")
+
+    def test_step_14_saves_the_words_before_anything_else(self):
+        step = [l for l in self.text.splitlines() if l.startswith("14. `review_approved`")][0]
+        no = step[step.index("If the developer says no"):]
+        self.assertIn("before anything else", no)
+        self.assertIn("their words", no)
+        self.assertLess(no.index("`ship declined: "), no.index("--decision rejected"))
+        self.assertLess(no.index("`closed without shipping: "), no.index("--decision rejected"))
+
+    def test_resuming_reads_the_saved_words(self):
+        resuming = section(self.text, "### Resuming\n\n- `repro_in_progress`", "## 10.")
+        self.assertIn("`ship declined: ", resuming)
+        self.assertIn("`closed without shipping: ", resuming)
+
+    def test_the_row_saves_them_first_too(self):
+        row = [l for l in self.text.splitlines() if l.startswith("| `review_approved` |")][0]
+        self.assertIn("first", row[row.index("On a no"):])
+
+
+class GitIgnore(unittest.TestCase):
+    def test_python_caches_are_ignored(self):
+        lines = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+        self.assertIn("__pycache__/", lines)
+        self.assertIn("*.pyc", lines)
 
 
 class ReadmeIsTrueToday(unittest.TestCase):

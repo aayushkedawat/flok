@@ -150,18 +150,91 @@ class QuotedWords(Followups):
 class Comments(Followups):
     VITE = ("export default {\n  test: { setupFiles: [\n    './tools/s1.ts', // don't remove\n"
             "    /* it's here too */ './tools/s2.ts',\n    // './tools/old.ts',\n  ] },\n"
-            "  // setupFiles: ['./tools/old2.ts'],\n"
             "  server: { proxy: { '/api': 'http://localhost:3000' } },\n"
             "  build: { lib: { entry: 'src/main.ts' } },\n};\n")
     FILES = {"tools/s1.ts": "x\n", "tools/s2.ts": "x\n", "tools/old.ts": "x\n", "tools/old2.ts": "x\n",
              "src/main.ts": "x\n"}
 
     def test_an_apostrophe_in_a_comment_does_not_make_the_entry_count(self):
-        self.does_not_count(dict(self.FILES, **{"vite.config.ts": self.VITE}),
-                            "src/main.ts", "tools/old.ts", "tools/old2.ts")
+        self.does_not_count(dict(self.FILES, **{"vite.config.ts": self.VITE}), "src/main.ts", "tools/old.ts")
 
     def test_the_setup_files_around_the_comments_count(self):
         self.counts(dict(self.FILES, **{"vite.config.ts": self.VITE}), "tools/s1.ts", "tools/s2.ts")
+
+
+class ScanDoubts(Followups):
+    """The last review of PR #6: regex literals, JSX text and a commented-out
+    key. A doubt may raise a false alarm, never cause a silent miss."""
+    PREFIX = ("const trim = (u) => u.replace(/\\/*$/, '');\n"
+              "const unquote = (s) => s.replace(/'/g, '');\n"
+              "const quotes = /['\"]/;\n"
+              "const Note = () => <p>Don't</p>;\n")
+
+    def test_regex_literals_and_jsx_before_the_keys(self):
+        text = self.PREFIX + "module.exports = {\n  setupFiles: ['./tools/s.js'],\n};\n"
+        self.counts({"jest.config.js": text, "tools/s.js": "x\n"}, "tools/s.js")
+
+    def test_a_regex_with_the_key_on_the_same_line(self):
+        text = "const isUrl = (u) => /^https?:\\/\\//.test(u); module.exports = { setupFiles: ['./tools/t.js'] };\n"
+        self.counts({"jest.config.js": text, "tools/t.js": "x\n"}, "tools/t.js")
+
+    def test_a_commented_out_key_falls_back_to_the_plain_scan(self):
+        # The plain search finds the key and the scan does not: a doubt, so the
+        # file is also read as 5f11dfb read it. A false alarm here is accepted.
+        text = "module.exports = {\n  // setupFiles: ['./tools/old2.ts'],\n  testTimeout: 5000,\n};\n"
+        self.counts({"jest.config.js": text, "tools/old2.ts": "x\n"}, "tools/old2.ts")
+
+    def test_a_hash_in_a_test_script_is_not_a_comment(self):
+        self.counts({"tools/e.js": "x\n", "package.json": self.package(
+            {"test": "echo a#b && node tools/e.js"})}, "tools/e.js")
+
+
+class NothingMainFindsIsMissed(unittest.TestCase):
+    """Property: with lines that trip a JS scanner put before the keys, every
+    string main (2bd6d40) finds in a configuration key's value is still found."""
+    CONFIGS = [
+        "module.exports = {\n  moduleFileExtensions: ['js', 'json', 'ts'],\n  rootDir: 'src',\n"
+        "  testRegex: '.*\\\\.spec\\\\.ts$',\n  transform: { '^.+\\\\.(t|j)s$': 'ts-jest' },\n"
+        "  setupFilesAfterEnv: ['<rootDir>/../test/setup.ts'],\n  testEnvironment: 'node',\n};\n",
+        "export default defineConfig({\n  plugins: [react()],\n  build: { lib: { entry: 'src/main.ts' } },\n"
+        "  test: {\n    environment: 'jsdom',\n    setupFiles: ['./src/setupTests.ts'],\n"
+        "    alias: { '@db': './test/db-mock.ts' },\n    reporters: ['default', './tools/rep.js'],\n  },\n});\n",
+        "const config = {\n  preset: './tools/preset.js',\n  globalSetup: './tools/global-setup.js',\n"
+        "  moduleNameMapper: { '\\\\.css$': '<rootDir>/tools/style-mock.js' },\n"
+        "  snapshotSerializers: ['./tools/ser.js'],\n};\nmodule.exports = config;\n",
+    ]
+    LINES = ["const trim = (u) => u.replace(/\\/*$/, '');",
+             "const unquote = (s) => s.replace(/'/g, '');",
+             "const quotes = /['\"]/;",
+             "const Note = () => <p>Don't</p>;",
+             "const isUrl = (u) => /^https?:\\/\\//.test(u);",
+             "function f(x) { return /[/]/.test(x) ? x / 2 : x; }",
+             "const s = 'it\\'s', d = \"say \\\"hi\\\"\";"]
+
+    @staticmethod
+    def main_finds(text, repro):
+        """main's reading: each configuration key's text up to the next key."""
+        import re
+        keys, found = list(repro.CONFIG_FILE_KEY.finditer(text)), set()
+        for n, key in enumerate(keys):
+            if repro.CONFIG_KEY.match(key.group(1)):
+                segment = text[key.end():keys[n + 1].start() if n + 1 < len(keys) else len(text)]
+                found |= set(re.findall(r"['\"`]([^'\"`\s]+)['\"`]", segment))
+        return found
+
+    def test_everything_main_finds_is_still_found(self):
+        import itertools
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+        import repro
+        prefixes = [[line] for line in self.LINES] + [self.LINES] + [list(c) for c in
+                                                                     itertools.combinations(self.LINES, 2)]
+        for config in self.CONFIGS:
+            for lines in prefixes:
+                for joint in ("\n", " "):
+                    text = joint.join(lines) + "\n" + config
+                    with self.subTest(lines=lines, joint=joint, config=config[:40]):
+                        missed = self.main_finds(text, repro) - set(repro.config_strings(text))
+                        self.assertEqual(missed, set())
 
 
 class MoreCalls(Followups):

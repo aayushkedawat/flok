@@ -219,3 +219,165 @@ class PackedRefsLocked(test_repro.Project):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SCRIPTS = ROOT / "scripts"
+
+
+def branches(repo):
+    return git(repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")
+
+
+def link_folder(repo, prefix, to):
+    """Make .git/<prefix> (a folder under refs/flok/) a symlink to `to`, moving what it held away."""
+    folder = repo / ".git" / prefix.rstrip("/")
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    if folder.exists():
+        folder.rename(folder.with_name(folder.name + ".moved"))
+    folder.symlink_to(to)
+
+
+class LinkedRefFolders(test_repro.Project):
+    """A symlinked folder from refs/flok/ down to a ref is refused before anything changes."""
+
+    def setUp(self):
+        super().setUp()
+        self.branch = git(self.repo, "symbolic-ref", "--short", "HEAD")
+        git(self.repo, "branch", "base")  # a branch a linked folder would reach as .../base
+        git(self.repo, "branch", "begin")
+        self.before = branches(self.repo)
+
+    def prefix(self):
+        found = git(self.repo, "for-each-ref", "--format=%(refname)", "refs/flok/").split()
+        return found[0].rsplit("/", 1)[0] + "/"
+
+    def refused(self, proc, why="symbolic link"):
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn(why, proc.stderr)
+        self.assertIn("Nothing was changed", proc.stderr)
+        self.assertEqual(branches(self.repo), self.before)
+
+    def test_run_refuses_a_linked_task_folder(self):
+        self.begin_and_write()
+        link_folder(self.repo, self.prefix(), "../../heads")
+        self.refused(self.run_repro(expect="Expected: 11"))
+        self.assertFalse((self.task_dir / "repro.json").exists())
+        self.assertFalse(list((self.task_dir / "repro").glob("run-*")))
+
+    def test_run_refuses_a_linked_refs_flok(self):
+        self.begin_and_write()
+        link_folder(self.repo, "refs/flok", "heads")
+        self.refused(self.run_repro(expect="Expected: 11"))
+        self.assertFalse((self.task_dir / "repro.json").exists())
+
+    def test_begin_refuses_a_linked_repro_folder(self):
+        link_folder(self.repo, "refs/flok/repro", "../heads")
+        self.refused(self.repro("begin"))
+        self.assertFalse((self.task_dir / "repro" / "begin.json").exists())
+
+    def test_unlock_refuses_a_linked_task_folder(self):
+        self.begin_and_write()
+        self.assertEqual(self.run_repro(expect="Expected: 11").returncode, 0)
+        link_folder(self.repo, self.prefix(), "../../heads")
+        self.refused(self.repro("unlock"))
+        self.assertTrue((self.task_dir / "repro.json").is_file())
+
+    def test_a_symbolic_base_is_refused_before_the_runs(self):
+        self.begin_and_write()
+        git(self.repo, "symbolic-ref", self.prefix() + "base", "refs/heads/" + self.branch)
+        self.refused(self.run_repro(expect="Expected: 11"), why="symbolic ref")
+        self.assertFalse(list((self.task_dir / "repro").glob("run-*")))
+
+
+class LinkedWaveFolders(test_worktrees.Base):
+    PREFIX_REF = "refs/flok/%s" % test_worktrees.TASK
+
+    def setUp(self):
+        super().setUp()
+        self.branches = branches(self.repo)
+
+    def refused(self, proc, why="symbolic link"):
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(why, proc.stdout + proc.stderr)
+        self.assertIn("Nothing was changed", proc.stdout + proc.stderr)
+        self.assertEqual(branches(self.repo), self.branches)
+
+    def wave_folder(self):
+        return self.project / ".flok" / "worktrees" / test_worktrees.TASK
+
+    def test_start_refuses_a_linked_task_folder(self):
+        link_folder(self.repo, self.PREFIX_REF, "../heads")
+        self.refused(self.run_wt("start", "--tasks", "1,2"))
+        self.assertFalse(self.wave_folder().exists())
+
+    def test_start_refuses_a_symbolic_ref_before_any_change(self):
+        git(self.repo, "symbolic-ref", self.PREFIX_REF + "/main", "refs/heads/main")
+        self.refused(self.run_wt("start", "--tasks", "1,2"), why="symbolic ref")
+        self.assertFalse(self.wave_folder().exists())
+        self.assertEqual(git(self.repo, "for-each-ref", "--format=%(refname)", "refs/flok/"),
+                         self.PREFIX_REF + "/main")
+
+    def test_clean_refuses_a_linked_task_folder(self):
+        trees = self.start()
+        self.branches = branches(self.repo)
+        link_folder(self.repo, self.PREFIX_REF, "../heads")
+        self.refused(self.run_wt("clean"))
+        for path in trees.values():
+            self.assertTrue(path.is_dir(), path)
+
+    def test_clean_refuses_a_symbolic_ref_before_any_change(self):
+        trees = self.start()
+        ref = self.PREFIX_REF + "/base"
+        git(self.repo, "update-ref", "-d", ref)
+        git(self.repo, "symbolic-ref", ref, "refs/heads/main")
+        self.refused(self.run_wt("clean"), why="symbolic ref")
+        for path in trees.values():
+            self.assertTrue(path.is_dir(), path)
+
+
+class LinkedWorktreeAndReftable(unittest.TestCase):
+    """The helper looks in the common git folder of a linked worktree, and adds nothing on reftable."""
+
+    def setUp(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        sys.path.insert(0, str(SCRIPTS))
+        import worktrees
+        self.wt = worktrees
+
+    def repo(self, *init):
+        repo = self.base / "repo"
+        repo.mkdir()
+        git(repo, "init", "-q", *init)
+        git(repo, "commit", "-q", "--allow-empty", "-m", "first")
+        return repo, git(repo, "rev-parse", "HEAD")
+
+    def test_a_linked_folder_in_the_common_git_folder(self):
+        repo, head = self.repo()
+        linked = self.base / "linked"
+        git(repo, "worktree", "add", "-q", "--detach", str(linked))
+        before = branches(repo)
+        link_folder(repo, "refs/flok/t", "../heads")
+        for call in (lambda: self.wt.flok_ref(linked, "refs/flok/t/main", head),
+                     lambda: self.wt.flok_ref(linked, "refs/flok/t/main"),
+                     lambda: self.wt.flok_refs_safe(linked, "refs/flok/t/")):
+            with self.assertRaises(self.wt.SymbolicRef) as caught:
+                call()
+            self.assertIn("symbolic link", str(caught.exception))
+        self.assertEqual(branches(repo), before)
+
+    def test_reftable(self):
+        version = git(self.base, "--version")
+        repo, head = None, None
+        try:
+            repo, head = self.repo("--ref-format=reftable")
+        except subprocess.CalledProcessError:
+            self.skipTest("this git has no reftable (%s)" % version)
+        self.assertEqual(git(repo, "rev-parse", "--show-ref-format"), "reftable")
+        self.wt.flok_refs_safe(repo, "refs/flok/t/")
+        self.wt.flok_ref(repo, "refs/flok/t/main", head)
+        self.assertEqual(git(repo, "rev-parse", "refs/flok/t/main"), head)
+        self.wt.flok_ref(repo, "refs/flok/t/main")
+        self.assertEqual(git(repo, "for-each-ref", "refs/flok/"), "")

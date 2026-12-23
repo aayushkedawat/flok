@@ -181,9 +181,7 @@
           ".context/**",
           ".flok/**"
         ],
-        "write": [
-          ".context/tasks/*/04-review-log.md"
-        ],
+        "write": [],
         "shell": [
           "git status",
           "git status *",

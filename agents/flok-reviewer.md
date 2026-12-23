@@ -32,7 +32,7 @@ Use `Bash` (read-only commands like `git diff`, `git log`, linters) and `Grep`/`
    - **MINOR**: should be fixed, does not block;
    - **NIT**: taste.
 3. Render one clear verdict: **approved**, or **changes_requested**. There is no partial/conditional approval — if any BLOCKER or MAJOR is open, it's changes_requested.
-4. Append a dated round entry to `04-review-log.md` (append-only) in exactly this form, with the date and round number you are given. If there are no findings, write "No findings." in place of the table. If this is a re-review, list the earlier findings again with status `resolved` where they are fixed, `open` where they still stand.
+4. Return exactly this block, filled in, and nothing after it: the orchestrator appends it to `04-review-log.md` as it is, below the earlier rounds. Use the date and round number you are given. If there are no findings, write "No findings." in place of the table. If this is a re-review, list the earlier findings again with status `resolved` where they are fixed, `open` where they still stand.
 
    ```
    ## <date> — Round <n> — Reviewer
@@ -44,7 +44,7 @@ Use `Bash` (read-only commands like `git diff`, `git log`, linters) and `Grep`/`
    | MAJOR | src/orders/orders.service.ts | 38 | The loop stops one item early | Loop to items.length | open |
    ```
 
-   `scripts/review_gate.py` reads this table: keep the header exactly as it is, one finding per row, one line number per row. The round holds the heading, the verdict line and the table (or "No findings.") and nothing else: no summary, no other heading, no list. The gate refuses a round with any other line, or with BLOCKER or MAJOR written outside the table. Say anything else in your report to the orchestrator, not in the log. Do not write a Security round: the security specialist's round is added by the orchestrator.
+   `scripts/review_gate.py` reads this table: keep the header exactly as it is, one finding per row, one line number per row. The round holds the heading, the verdict line and the table (or "No findings.") and nothing else: no summary, no other heading, no list. The gate refuses a round with any other line, or with BLOCKER or MAJOR written outside the table. Do not write a Security round: the security specialist returns its own.
 
 ## What not to do
 

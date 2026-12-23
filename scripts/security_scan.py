@@ -29,8 +29,11 @@ counting up from 1:
    "severity": "BLOCKER", "file": "src/a.ts", "line": 4, "message": "...",
    "match": "sk_l…0000"}]}
 
-`tree` is the tree id of what was scanned; review_gate.py checks that the
-project still has it, so that nothing changes during a review.
+`tree` is the tree id of what was scanned, `head` the commit HEAD named and
+`flok` a digest of the project's .flok/ folder (null if none); review_gate.py
+checks that the project still has all three, so that nothing changes during
+a review. Files git ignores (other than .flok/) and git hooks are not in
+any of them.
 
 `match` never holds a secret whole: the middle is cut out. The security agent
 gets this file, and must answer every hit in the log: as a finding at the same
@@ -298,7 +301,9 @@ def main(argv):
         review.mkdir(exist_ok=True)
         n = 1 + max([int(m.group(1)) for m in (re.match(r"^round-(\d+)-scan\.json$", p.name)
                                                 for p in review.iterdir()) if m] or [0])
-        result = {"round": n, "base": base, "tree": tree, "hits": hits}
+        head = worktrees.maybe(project, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+        result = {"round": n, "base": base, "tree": tree, "head": (head or "").strip() or None,
+                  "flok": worktrees.folder_digest(str(project / ".flok")), "hits": hits}
         text = json.dumps(result, indent=2) + "\n"
         (review / ("round-%d-scan.json" % n)).write_text(text, encoding="utf-8")
     except (Stop, worktrees.GitError) as error:

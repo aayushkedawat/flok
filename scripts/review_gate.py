@@ -16,8 +16,9 @@ written by security_scan.py). It passes only if:
     anything else, a second verdict, a heading of its own, prose, or the words
     BLOCKER or MAJOR outside the findings table, makes the round unreadable
     (exit 2) and the message says how to write it;
-  - the Security round names the latest scan, and the project's files are as
-    that scan saw them (nothing changed during the review);
+  - the Security round names the latest scan, and the project's files, its
+    HEAD and its .flok/ folder are as that scan saw them (nothing changed
+    during the review; ignored files and git hooks are not compared);
   - the Reviewer's verdict is exactly "approved" and the Security verdict
     exactly "pass";
   - no finding in either round is an open BLOCKER or MAJOR. `resolved` closes
@@ -263,6 +264,23 @@ def unchanged(task_dir, scan):
     return sorted(path[len(prefix):] for path in worktrees.changes(top, tree, now) if path.startswith(prefix))
 
 
+def moved(task_dir, scan):
+    """What else changed since the scan: HEAD, .flok/. [message]."""
+    task_dir = task_dir.resolve()
+    if task_dir.parent.name != "tasks" or task_dir.parent.parent.name != ".context":
+        return []
+    import worktrees
+    project = task_dir.parent.parent.parent
+    found = []
+    if "head" in scan:
+        head = (worktrees.maybe(project, "rev-parse", "--verify", "-q", "HEAD^{commit}") or "").strip() or None
+        if head != scan["head"]:
+            found.append("HEAD moved from %s to %s" % ((scan["head"] or "no commit")[:12], (head or "no commit")[:12]))
+    if "flok" in scan and worktrees.folder_digest(str(project / ".flok")) != scan["flok"]:
+        found.append(".flok/ changed (the profile and the plugin's settings for this project)")
+    return found
+
+
 def latest_scan(task_dir):
     review = task_dir / "review"
     scans = []
@@ -355,10 +373,13 @@ def gate(task_dir):
         problems.append("Security round %d answers %r, but the latest scan is review/%s"
                         % (number, named or "no scan", scan_name))
         return result, problems
-    moved = unchanged(task_dir, scan)
-    if moved:
+    changed = unchanged(task_dir, scan)
+    if changed:
         problems.append("the project's files changed after %s, during the review: %s. The review is of the "
-                        "scanned tree only: scan and review again" % (scan_name, ", ".join(moved[:20])))
+                        "scanned tree only: scan and review again" % (scan_name, ", ".join(changed[:20])))
+    for what in moved(task_dir, scan):
+        problems.append("%s after %s, during the review. The review is of what was scanned only: scan and "
+                        "review again" % (what, scan_name))
     ids = {h.get("id") for h in hits}
     reasons = {d["hit"]: d["reason"] for d in dismissed}
     for row in dismissed:

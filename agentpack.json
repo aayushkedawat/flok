@@ -181,7 +181,9 @@
           ".context/**",
           ".flok/**"
         ],
-        "write": [],
+        "write": [
+          ".context/tasks/*/04-review-log.md"
+        ],
         "shell": [
           "git status",
           "git status *",
@@ -300,6 +302,7 @@
       "python3 */scripts/review_gate.py *",
       "python3 */scripts/detect_profile.py *",
       "python3 */scripts/tasks.py *",
+      "python3 */hooks/events.py *",
       "git status",
       "git status *",
       "git diff",

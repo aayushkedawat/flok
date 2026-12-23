@@ -205,15 +205,16 @@ The agentkit guard (milestone R2 of the wider plan) replaces it.
 
 ### Under agentkit's guard
 
-`agentpack.json` at the repo root is the manifest agentkit's guard runs flok by: `/flok` as the entry, the seven specialists, and for each what it may read, write and run. `agentkit pack approve` pins the pack's files, so a changed file needs approving again. A guarded run can't do everything a normal one can:
+`agentpack.json` at the repo root is the manifest for agentkit's guard, but the guard side is not released yet: agentkit's main has no `agentkit pack approve`, and its loader refuses a pack that ships `hooks/`, as flok does. Until both land, flok runs only as a normal Claude Code plugin, and that is unchanged.
 
-- **No ship.** There is no `git push`, `git commit`, `git merge` or `gh`; the run stops before ship with `pending_approval` set to `04-review-log.md`, and shipping is done outside it.
-- **No network** and no MCP tools. Dependencies are installed before the run.
+Once it is, `agentkit pack approve` pins the pack's files (a changed file needs approving again), and a guarded run is a fix task (`/flok fix`) with these limits:
+
+- **No ship.** There is no `git push`, `git commit`, `git merge` or `gh`. The run stops before ship with `pending_approval` set to `04-review-log.md`, and shipping is done outside it.
+- **No network** and no MCP tools. Dependencies are installed before the run; the run cannot `npm install`.
 - **No Glob and no Grep tools.** Agents read with Read and look with the `ls`, `grep` and `rg` commands.
-- The scripts are allowed as `python3 */scripts/<name>.py *`. agentkit is to bind that pattern to the pack's own copy of each script, so a `scripts/` folder elsewhere does not match.
+- **No feature waves.** `worktrees.py` is not in the manifest, so feature tasks, which build in worktrees, do not run under the guard.
+- The scripts are allowed as `python3 */scripts/<name>.py *` and `python3 */hooks/events.py *`. agentkit is to bind that pattern to the pack's own copy of each script, so a `scripts/` folder elsewhere does not match.
 - Only the node stack's commands (`npm test`, `npm run build`, `npm run lint`, `npx jest`, `npx tsc`) are in the manifest so far.
-
-Without agentkit nothing here is read, and flok works as before.
 
 ### Gate events
 

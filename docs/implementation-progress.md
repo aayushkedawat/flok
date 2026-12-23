@@ -139,7 +139,7 @@ A second reviewer found B1–B3 closed for their probes, and eight more points. 
 
 **CI** (GitHub Actions, 6e25ffb, the last code change): 458 tests on Python 3.9 (ubuntu-24.04) and 3.x (ubuntu-latest), OK, one skip (the F3 letter-case test, by design on Linux). Contract examples ran.
 
-**Smoke** (`tests/smoke_f4.sh`, parts 1 and 2, since `commands/flok.md` and the gate's accepted form changed): **in progress** on 6e25ffb.
+**Smoke** (`tests/smoke_f4.sh`, parts 1 and 2, since `commands/flok.md` and the gate's accepted form changed): passed on 6e25ffb. Part 1: the orchestrator's run reproduced the bug (`Expected: 11`, `Received: 8`); `verify` passed twice, unchanged, exit 0 (the fix changed no runner configuration); checks passed; stage `review_approved`. Part 2: both agents wrote their rounds in the template's form (the gate read them: exit 1, not 2); the Security round had four BLOCKERs and a MAJOR; `review_gate.py` exit 1; stage `reviewed`. The guard blocked no call. Parts 3 and 4 were not run again: the Jira rules and the intake text did not change.
 
 ## F3: task file ownership and parallel coders in worktrees
 

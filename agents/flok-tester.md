@@ -40,7 +40,7 @@ Report back, each on its own line, exactly:
 
 ```
 TEST: <path of the test file, from the project folder>
-NAME: <the test name as the runner reports it: for jest "<describe> <it>", for pytest the function name, for node --test and flutter the full test name>
+NAME: <the test name as the runner reports it: for jest "<describe> <it>", for pytest the function name, for mocha and other JUnit/xunit reports "<classname> <name>" (mocha: the describe titles and the it title, joined by spaces), for node --test and flutter the full test name. It must fit one test only>
 EXPECT: <text that the failure message must contain, holding the bug's expected or actual value, e.g. "Expected: 11" (required)>
 WHY: <one sentence: which line of the code is wrong and how the test shows it>
 ```

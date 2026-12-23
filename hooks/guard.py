@@ -165,6 +165,62 @@ def git(directory, *args):
     return proc.stdout.strip()
 
 
+# The same as scripts/tasks.py, word for word (the guard imports only the
+# standard library; tests/test_guarded_run.py checks the two are the same).
+def is_repository_entry(git):
+    """True if `git` (a path ending in .git) is one git takes for a repository:
+    a .git file (a linked worktree or a submodule points through it), or a .git
+    folder holding HEAD, objects/ and refs/. git passes over anything else,
+    an empty .git folder included, and looks further up."""
+    if os.path.isfile(git):
+        return True
+    return (os.path.isdir(git) and os.path.isfile(os.path.join(git, "HEAD"))
+            and os.path.isdir(os.path.join(git, "objects")) and os.path.isdir(os.path.join(git, "refs")))
+
+
+def in_repository(path):
+    """True if `path` or a folder above it holds such a .git, which is where
+    git looks for a repository (flok's git calls leave GIT_DIR out)."""
+    path = os.path.abspath(str(path))
+    while True:
+        if is_repository_entry(os.path.join(path, ".git")):
+            return True
+        parent = os.path.dirname(path)
+        if parent == path:
+            return False
+        path = parent
+
+
+def unexpanded(word):
+    return "$" in word or "`" in word
+
+
+def git_failure(directory, git_dir=()):
+    """git's own message if `directory` is there as written and in a
+    repository (or --git-dir names one that is there) and git fails there.
+    None if git works, if there is no repository, or if the folder is not
+    there yet or still holds a $ or backtick the shell would expand: such a
+    command is judged by the other checks alone, as before."""
+    if unexpanded(directory) or not os.path.isdir(directory):
+        return None
+    for option in git_dir:
+        value = option.partition("=")[2]
+        if unexpanded(value) or not os.path.exists(value):
+            return None
+    try:
+        proc = subprocess.run(["git", "-C", directory] + list(git_dir) + ["rev-parse", "--git-dir"],
+                              capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as error:
+        said = str(error)
+    else:
+        if proc.returncode == 0:
+            return None
+        said = proc.stderr.strip() or "exit code %d" % proc.returncode
+    if not git_dir and not in_repository(directory):
+        return None
+    return said
+
+
 def repo_root(directory):
     top = git(directory, "rev-parse", "--show-toplevel")
     return os.path.realpath(top if top else directory)
@@ -634,6 +690,10 @@ def check_git(words, directory, shown):
             break
     if not args:
         return
+    if args[0] == "push" or (args[0] == "reset" and "--hard" in args):
+        broken = git_failure(directory, git_dir)
+        if broken:
+            raise Block("`%s` cannot be checked, because git fails here: %s" % (shown, broken))
     if args[0] == "push":
         check_push(args[1:], directory, shown, git_dir)
     elif args[0] == "reset":

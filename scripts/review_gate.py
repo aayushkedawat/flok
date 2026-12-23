@@ -257,11 +257,13 @@ def unchanged(task_dir, scan):
         top = worktrees.line(project, "rev-parse", "--show-toplevel")
         prefix = worktrees.line(project, "rev-parse", "--show-prefix")
         now = worktrees.snapshot(top, [prefix + ".context", prefix + ".flok"], others=worktrees.others_below(top))
-    except worktrees.GitError:
-        return None
-    if now == tree:
-        return []
-    return sorted(path[len(prefix):] for path in worktrees.changes(top, tree, now) if path.startswith(prefix))
+        if now == tree:
+            return []
+        changed = worktrees.changes(top, tree, now)
+    except worktrees.GitError as error:
+        # The scan took a tree, so this is a repository: do not skip the check.
+        raise Stop("the project cannot be compared with the scan: %s" % error)
+    return sorted(path[len(prefix):] for path in changed if path.startswith(prefix))
 
 
 def moved(task_dir, scan):
@@ -273,6 +275,10 @@ def moved(task_dir, scan):
     project = task_dir.parent.parent.parent
     found = []
     if "head" in scan:
+        try:
+            worktrees.line(project, "rev-parse", "--git-dir")
+        except worktrees.GitError as error:
+            raise Stop("HEAD cannot be read: %s" % error)
         head = (worktrees.maybe(project, "rev-parse", "--verify", "-q", "HEAD^{commit}") or "").strip() or None
         if head != scan["head"]:
             found.append("HEAD moved from %s to %s" % ((scan["head"] or "no commit")[:12], (head or "no commit")[:12]))

@@ -141,6 +141,22 @@ A second reviewer found B1–B3 closed for their probes, and eight more points. 
 
 **Smoke** (`tests/smoke_f4.sh`, parts 1 and 2, since `commands/flok.md` and the gate's accepted form changed): passed on 6e25ffb. Part 1: the orchestrator's run reproduced the bug (`Expected: 11`, `Received: 8`); `verify` passed twice, unchanged, exit 0 (the fix changed no runner configuration); checks passed; stage `review_approved`. Part 2: both agents wrote their rounds in the template's form (the gate read them: exit 1, not 2); the Security round had four BLOCKERs and a MAJOR; `review_gate.py` exit 1; stage `reviewed`. The guard blocked no call. Parts 3 and 4 were not run again: the Jira rules and the intake text did not change.
 
+### Review fixes, fourth round (rechecked at 2dceed2)
+
+Points 1, 3, 4, 6, 7 and 8 of the third round were found fixed; five small fixes remained. Each is tested on both sides, the bad case refused and the normal one allowed, in `tests/test_f4_round4.py` (3fe3f24, before the fixes: 16 failures, all on the refused side or on a normal case wrongly refused). No existing test changed.
+
+| Point | What changed | Tests |
+| --- | --- | --- |
+| 1 hidden rounds | Only the template's heading `## <date> — Round <n> — Tester/Reviewer/Security` starts a round; `## Round 1 findings` stays inside the round and is refused (exit 2). The Security round must directly follow the Reviewer round | `Headings` |
+| 2 runner config too wide | Counted: words of the test scripts (`test`, `pretest`, `posttest`, `test:*` but coverage, and scripts they run with npm, yarn or pnpm), and values of setup, teardown, config, transform, environment, reporter and resolver keys, in `package.json`'s `jest` and in jest, vitest and vite configs. `<rootDir>` and a jest config's relative names resolve through its `rootDir`; a name without an extension counts if such a file exists. `start`, `dev`, `build`, `lint`, coverage and entry paths do not count | `ConfigKeys` |
+| 3 the word repro | Inline code and heredocs are refused only for flok's own `repro.py` path (resolved, case folded) or for loading the module `repro` (`import`, `from`, `runpy.run_module`, `importlib`); the word is free | `InlineRepro` |
+| 4 a Reviewer resolving a Security finding | The Reviewer round is out of form (exit 2), with a message to drop that row; nothing goes to the Coder. The other way round (Security marking a Reviewer finding resolved) still blocks as before (exit 1), as a round-3 test requires | `OtherRolesRow` |
+| 5 emails with a colon | The exception covers the user `git` only: `git@host:path`, `ssh://git@host`, `git+ssh://git@host`. `jane@corp.com:thanks` is an email | `EmailsAgain` |
+
+**Smoke**: not run. None of this changes the accepted form of a normal round: the agents write the template heading, and every heading in the last smoke's logs and in the tests has that form.
+
+**CI**: CI4_LINE
+
 ## F3: task file ownership and parallel coders in worktrees
 
 Status: **COMPLETED** on branch `flok-f3`, 20 Dec 2026, not merged. Spec: `docs/milestones/F3.md`. **GitHub CI is outstanding**: the account's billing limit blocks it, so its steps were run locally instead (below).

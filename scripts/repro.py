@@ -36,7 +36,9 @@ verify  After the fix: refuses (exit 3) if the test differs from the one in the
         (the test left out) against `fix_max_lines` from the profile, and
         lists the changed files that configure the test runner
         (`runner_config`): known config and setup files, and the files
-        package.json or a jest/vitest config names. Any of them changed is
+        the test scripts of package.json or the setup, config, transform,
+        environment, reporter and resolver keys of a jest/vitest/vite
+        config name (not start, build, lint, coverage or entry paths). Any of them changed is
         exit 5, unless --accept-runner-config gives the developer's reason,
         which is written into the run's log and the result.
         The anchor is a sha256 over all of repro.json (base_tree, runs and
@@ -109,8 +111,14 @@ RUNNER_CONFIG = re.compile(r"(^|/)(package\.json|(jest|vitest|vite|babel|karma)\
 # Stack frames of a failure: JavaScript `at ...`, Python `File "...", line n`
 # and `path.py:7: Error`, Dart `file.dart 12:3`, and `#3 ...` frames.
 FRAME = re.compile(r"^\s*(at\s+\S|File \".*\", line \d+|#\d+\s|\S+\.py:\d+:\s|\S+\.dart \d+:\d+)")
-# A quoted path in a runner's config file.
-CONFIG_PATH = re.compile(r"[\"'`]((?:<rootDir>/|\./|\.\./)?[\w@.\-/]+\.(?:[cm]?[jt]sx?|json|ya?ml))[\"'`]")
+# What package.json and the runner configs name that counts as configuring the
+# tests: the test scripts, and the setup, config, transform, environment,
+# reporter and resolver keys.
+TEST_SCRIPT = re.compile(r"^(pre|post)?test(:(?!cov).*)?$")
+CONFIG_KEY = re.compile(r"^(\w*setup\w*|\w*Setup\w*|\w*[Tt]eardown\w*|\w*[Cc]onfig(File)?|transform\w*|"
+                        r"\w*[Ee]nvironment|reporters?|\w*[Rr]esolver)$")
+CONFIG_FILE_KEY = re.compile(r"(?:^|[{,\s])['\"]?([A-Za-z_]\w*)['\"]?\s*:(?!:)")
+EXTENSION = re.compile(r"\.(?:[cm]?[jt]sx?|json|ya?ml|env|cfg|ini|toml)$")
 
 
 class Stop(Exception):
@@ -454,45 +462,110 @@ def without_frames(message):
 
 
 def named_by_config(project):
-    """Files the project's package.json or jest/vitest config names: setup
-    files, other configs. Paths from the project folder."""
-    texts = []
+    """Files that configure how the tests run, as package.json and the
+    jest/vitest/vite configs name them. Paths from the project folder.
+
+    Counted: words of the test scripts (test, pretest, posttest, test:*
+    except coverage, and the scripts they run with npm, yarn or pnpm), and
+    the values of setup, teardown, config, transform, environment, reporter
+    and resolver keys. Not counted: start, dev, build, lint, coverage, entry
+    and other keys. <rootDir> and a jest config's relative names resolve
+    through its rootDir; a name without an extension counts if a file with one
+    of the usual extensions is there."""
+    found = set()
     try:
         package = json.loads((project / "package.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         package = None
     if isinstance(package, dict):
-        def strings(value):
-            if isinstance(value, str):
-                yield value
-            elif isinstance(value, dict):
-                for item in value.values():
-                    yield from strings(item)
-            elif isinstance(value, list):
-                for item in value:
-                    yield from strings(item)
-        for key in ("jest", "vitest", "mocha", "ava"):
-            texts += ['"%s"' % s for s in strings(package.get(key))]
-        for command in (package.get("scripts") or {}).values() if isinstance(package.get("scripts"), dict) else ():
-            if isinstance(command, str):
-                texts += ['"%s"' % word for word in command.split()]
-    for path in project.iterdir() if project.is_dir() else ():
-        if re.match(r"^(jest|vitest|vite)\.config\.[^/]+$", path.name) and path.is_file():
-            try:
-                texts.append(path.read_text(encoding="utf-8", errors="replace"))
-            except OSError:
-                pass
-    found = set()
-    for text in texts:
-        for match in CONFIG_PATH.finditer(text):
-            name = match.group(1)
-            for start in ("<rootDir>/", "./"):
-                if name.startswith(start):
-                    name = name[len(start):]
-            name = os.path.normpath(name).replace(os.sep, "/")
-            if not name.startswith("../") and "/node_modules/" not in "/" + name:
-                found.add(name)
+        scripts = package.get("scripts") if isinstance(package.get("scripts"), dict) else {}
+        wanted = [k for k in scripts if TEST_SCRIPT.match(k)]
+        seen = set()
+        while wanted:
+            name = wanted.pop()
+            if name in seen or not isinstance(scripts.get(name), str):
+                continue
+            seen.add(name)
+            words = shlex.split(scripts[name], posix=True) if scripts[name].count('"') % 2 == 0 else \
+                scripts[name].split()
+            for i, word in enumerate(words):
+                if word in ("npm", "yarn", "pnpm") and i + 1 < len(words):
+                    rest = words[i + 1:]
+                    if rest[0] in ("run", "run-script") and len(rest) > 1:
+                        wanted.append(rest[1])
+                    elif rest[0] in ("test", "t"):
+                        wanted.append("test")
+                    elif word != "npm" and not rest[0].startswith("-"):
+                        wanted.append(rest[0])
+                value = word.split("=", 1)[1] if word.startswith("-") and "=" in word else word
+                if not value.startswith("-") and ("/" in value or EXTENSION.search(value)):
+                    path = config_file(project, project, value)
+                    if path:
+                        found.add(path)
+        jest = package.get("jest")
+        if isinstance(jest, dict):
+            base = project / str(jest.get("rootDir") or ".")
+            for key, value in jest.items():
+                if CONFIG_KEY.match(key):
+                    for text in strings(value):
+                        path = config_file(project, base, text)
+                        if path:
+                            found.add(path)
+    for config in sorted(project.iterdir()) if project.is_dir() else ():
+        match = re.match(r"^(jest|vitest|vite)\.config\.[^/]+$", config.name)
+        if not match or not config.is_file():
+            continue
+        try:
+            text = config.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        base = project
+        if match.group(1) == "jest":
+            root = re.search(r"\brootDir\s*:\s*['\"`]([^'\"`]+)['\"`]", text)
+            base = project / (root.group(1) if root else ".")
+        keys = list(CONFIG_FILE_KEY.finditer(text))
+        for n, key in enumerate(keys):
+            if not CONFIG_KEY.match(key.group(1)):
+                continue
+            segment = text[key.end():keys[n + 1].start() if n + 1 < len(keys) else len(text)]
+            for quoted in re.findall(r"['\"`]([^'\"`\s]+)['\"`]", segment):
+                path = config_file(project, base, quoted)
+                if path:
+                    found.add(path)
     return found
+
+
+def strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from strings(item)
+
+
+def config_file(project, base, name):
+    """The project path a config names, or None: <rootDir>/ is `base`, so is
+    a relative name; one without an extension needs a file with one."""
+    if name.startswith("<rootDir>"):
+        name = name[len("<rootDir>"):].lstrip("/") or "."
+    if "*" in name or "^" in name or "\\" in name or "$" in name or name.startswith(("http:", "https:")):
+        return None
+    target = os.path.normpath(str(base / name))
+    try:
+        relative = os.path.relpath(target, str(project)).replace(os.sep, "/")
+    except ValueError:
+        return None
+    if relative.startswith("../") or relative == ".." or "/node_modules/" in "/" + relative + "/":
+        return None
+    if EXTENSION.search(relative):
+        return relative
+    for ext in ("", ".js", ".ts", ".mjs", ".cjs", ".json", ".jsx", ".tsx"):
+        if os.path.isfile(target + ext) and (ext or EXTENSION.search(relative)):
+            return relative + ext
+    return None
 
 
 def runner_config(project, files):

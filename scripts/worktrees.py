@@ -70,6 +70,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tasks as breakdown  # noqa: E402
+from repository import in_repository  # noqa: E402
 
 OK, REFUSED, WRONG, NOT_HERE = range(4)
 # The Bash tool stops a call after at most 600 seconds.
@@ -142,13 +143,6 @@ def git(cwd, *args, **options):
 
 def line(cwd, *args, **options):
     return os.fsdecode(git(cwd, *args, **options)).strip("\n")
-
-
-def in_repository(path):
-    """True if `path` or a folder above it holds .git, which is where git looks
-    for a repository (git() leaves GIT_DIR out)."""
-    path = Path(os.path.abspath(str(path)))
-    return any(os.path.lexists(str(place / ".git")) for place in [path] + list(path.parents))
 
 
 def toplevel(project):

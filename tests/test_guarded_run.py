@@ -428,6 +428,17 @@ class EmptyGitFolderAbove(unittest.TestCase):
         (linked / ".git").write_text("gitdir: %s\n" % (repo / ".git"))
         self.assertTrue(repository.in_repository(linked))
 
+    def test_the_guard_has_the_same_idea_word_for_word(self):
+        import importlib.util
+        import inspect
+        import repository
+        spec = importlib.util.spec_from_file_location("flok_guard_copy", str(GUARD))
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        for name in ("is_repository_entry", "in_repository"):
+            self.assertEqual(inspect.getsource(getattr(guard, name)), inspect.getsource(getattr(repository, name)))
+        self.assertFalse(guard.in_repository(self.plain))
+
     def test_repro_begin_goes_on_without_git(self):
         proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "repro.py"), "begin",
                                "--task-dir", ".context/tasks/" + TASK],

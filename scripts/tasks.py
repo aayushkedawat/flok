@@ -43,6 +43,9 @@ import sys
 import unicodedata
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from repository import in_repository  # noqa: E402
+
 MAX_PARALLEL = 3
 STATUSES = ("todo", "in_progress", "done", "blocked")
 NONE = ("", "-", "\u2013", "\u2014", "none")
@@ -68,10 +71,6 @@ def git_runs(project):
         return False
 
 
-def in_repository(path):
-    """True if `path` or a folder above it holds .git (as worktrees.in_repository)."""
-    path = Path(os.path.abspath(str(path)))
-    return any(os.path.lexists(str(place / ".git")) for place in [path] + list(path.parents))
 
 
 def fold(text):

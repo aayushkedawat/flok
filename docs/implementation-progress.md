@@ -14,6 +14,10 @@ The first fix run under agentkit's guard stopped at `repro_rejected` though the 
   - `tasks.py`: stops with code 2. It used to skip the check for ignored files. It still goes on past a path git will not answer for (beyond a symlink, in a submodule).
   - `hooks/guard.py`: blocks `git push` and `git reset --hard` when it cannot check them. It used to let them through.
   - `run_checks.py`, `detect_profile.py` and `hooks/events.py` do not call git.
+- **Review fixes.**
+  - The guard's git check now speaks only about a `-C` or `--git-dir` folder that is there as written. A folder that is not there yet (a clone in the same line), or a word with an unexpanded `$` or backtick, is judged as before. Pushes to main, force pushes and refs/flok/ stay blocked in those forms.
+  - "In a repository" means one thing everywhere: a `.git` file, or a `.git` folder with HEAD, objects/ and refs/. It is defined in `scripts/repository.py`. The guard imports only the standard library, so it keeps a word-for-word copy, checked by a test. An empty `.git` folder above a plain folder no longer counts.
+  - `review_gate.py` stops with code 2, instead of a traceback, when git fails comparing trees.
 
 ## F4: security reviewer, fix mode, Jira read via MCP
 
